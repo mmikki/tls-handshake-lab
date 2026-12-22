@@ -108,7 +108,7 @@ static void on_issuer(const mbedtls_x509_crt *child, const mbedtls_x509_crt *can
     if (candidate != NULL) {
         mbedtls_x509_dn_gets(tried, sizeof tried, &candidate->subject);
     }
-    lab_event("cert.issuer", "subject", subject, "issuer", issuer, "candidate", tried, "from",
+    lab_event("cert.issuer", "subject", subject, "issuer", issuer, "candidate", tried, "source",
               candidate == NULL ? "" : trusted ? "trusted" : "sent", "result", result, NULL);
 }
 #endif

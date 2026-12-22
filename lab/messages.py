@@ -11,6 +11,9 @@ if they change.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+
+from fields import decode
 
 CCS, ALERT, HANDSHAKE, DATA = 20, 21, 22, 23
 CONTENT = {CCS: "ChangeCipherSpec", ALERT: "Alert", HANDSHAKE: "Handshake", DATA: "ApplicationData"}
@@ -27,84 +30,119 @@ _DUMP = re.compile(r"dumping '(.*)' \((\d+) bytes\)$")
 _HEX = re.compile(r"[0-9a-f]{4}:  ((?:[0-9a-f]{2} )+)")
 
 
-def dumps(events: list[dict], program: str):
-    """One program's debug lines, each dump with its bytes put together:
-    (time, text, None) or (time, the dump's name, bytes)."""
-    lines = [(e["t"], e["text"]) for e in events if e["program"] == program and e["event"] == "mbedtls.debug"]
-    i = 0
-    while i < len(lines):
-        t, text = lines[i]
-        i += 1
-        match = _DUMP.match(text)
-        if match is None:
-            yield t, text, None
-            continue
-        name, size, data = match[1], int(match[2]), b""
-        while len(data) < size and i < len(lines) and (row := _HEX.match(lines[i][1] + " ")):
+class Reader:
+    """Reads one program's debug lines as they come, and gives its messages."""
+
+    def __init__(self, program: str):
+        self.program = program
+        self.dump: tuple[float, str, int, bytes] | None = None  # a dump still being read
+        self.writing = self.reading = DATA  # the content type of the encrypted record written or read
+        self.encrypting = False
+        self.unread: tuple | None = None  # a record being decrypted; it stays here if that fails
+        self.clear: tuple | None = None  # a record as it came, until it's known whether it is encrypted
+        self.tls13 = False
+        self.found: list[dict] = []
+
+    def feed(self, event: dict) -> list[dict]:
+        """The messages that one more event completes: none, for most."""
+        if event["event"] == "mbedtls.debug":
+            self._line(event["t"], event["text"])
+        found, self.found = self.found, []
+        return found
+
+    def finish(self) -> list[dict]:
+        """What is left when the program has ended."""
+        if self.dump is not None:
+            _, name, size, data = self.dump
+            raise ValueError(f"{self.program}: '{name}' has {len(data)} of its {size} bytes")
+        self._came_in_the_clear()
+        if self.unread is not None:
+            t, way, _, data = self.unread
+            self._found(t, way, "unreadable record", data, True)
+        found, self.found = self.found, []
+        return found
+
+    def _line(self, t: float, text: str) -> None:
+        if self.dump is not None:
+            began, name, size, data = self.dump
+            row = _HEX.match(text + " ")
+            if row is None:
+                raise ValueError(f"{self.program}: '{name}' has {len(data)} of its {size} bytes")
             data += bytes.fromhex(row[1])
-            i += 1
-        if len(data) != size:
-            raise ValueError(f"{program}: '{name}' has {len(data)} of its {size} bytes")
-        yield t, name, data
+            self.dump = (began, name, size, data)
+        elif match := _DUMP.match(text):
+            self.dump = (t, match[1], int(match[2]), b"")
+        else:
+            self._text(t, text)
+            return
+        began, name, size, data = self.dump
+        if len(data) >= size:
+            self.dump = None
+            self._dumped(began, name, data)
 
+    def _text(self, t: float, text: str) -> None:
+        if text == "=> write handshake message":
+            self.writing = HANDSHAKE
+        elif text == "=> send alert message":
+            self.writing = ALERT
+        elif text == "=> write":
+            self.writing = DATA
+        elif text == "=> decrypt buf" and self.clear is not None:
+            # TLS 1.2 shows an encrypted record's type; 1.3 hides it.
+            self.reading, self.unread, self.clear = self.clear[2], self.clear, None
+        elif text == "<= read record":
+            self._came_in_the_clear()
+        elif text.startswith("record type after decrypt"):
+            self.reading = int(text.rpartition(" ")[2])
 
-def messages(events: list[dict], program: str) -> list[dict]:
-    """What `program` sent and received, in its own order."""
-    found: list[dict] = []
-    writing, reading = DATA, DATA  # the content type of the encrypted record being written or read
-    encrypting = False
-    unread: tuple | None = None  # a record being decrypted; it stays here if that fails
-    clear: tuple | None = None  # a record as it came, until it's known whether it is encrypted
+    def _dumped(self, t: float, name: str, data: bytes) -> None:
+        if name == "before encrypt: output payload":
+            self._add(t, "sent", self.writing, data, True)
+            self.encrypting = True
+        elif name == "input payload after decrypt":
+            self._add(t, "received", self.reading, data, True)
+            self.reading, self.unread = DATA, None
+        elif name == "output record sent to network":
+            if not self.encrypting:
+                self._add(t, "sent", data[0], data[5:], False)
+            self.encrypting = False
+        elif name == "input record from network":
+            self._came_in_the_clear()
+            self.clear = (t, "received", data[0], data[5:])
 
-    def add(t: float, way: str, content: int, data: bytes, encrypted: bool) -> None:
+    def _came_in_the_clear(self) -> None:
+        if self.clear is not None:
+            clear, self.clear = self.clear, None
+            self._add(*clear, False)
+
+    def _add(self, t: float, way: str, content: int, data: bytes, encrypted: bool) -> None:
+        name = CONTENT.get(content, f"content type {content}")
         if content == HANDSHAKE:  # a record may hold several messages
             size = 4 + int.from_bytes(data[1:4], "big")
             if len(data) < size:
-                raise ValueError(f"{program}: a handshake message split over records isn't read yet")
+                raise ValueError(f"{self.program}: a handshake message split over records isn't read yet")
             if len(data) > size:
-                add(t, way, content, data[:size], encrypted)
-                add(t, way, content, data[size:], encrypted)
+                self._add(t, way, content, data[:size], encrypted)
+                self._add(t, way, content, data[size:], encrypted)
                 return
-        name = CONTENT.get(content, f"content type {content}")
-        if content == HANDSHAKE:
             name = MESSAGES.get(data[0], f"handshake type {data[0]}")
         elif content == ALERT:
             name = f"Alert {ALERTS.get(data[1], data[1])}"
-        found.append({"t": t, "program": program, "way": way, "message": name, "encrypted": encrypted, "bytes": data})
+        self._found(t, way, name, data, encrypted)
 
-    for t, text, data in dumps(events, program):
-        if data is None:
-            if text == "=> write handshake message":
-                writing = HANDSHAKE
-            elif text == "=> send alert message":
-                writing = ALERT
-            elif text == "=> write":
-                writing = DATA
-            elif text == "=> decrypt buf" and clear is not None:
-                reading, unread, clear = clear[2], clear, None  # TLS 1.2 shows an encrypted record's type; 1.3 hides it
-            elif text == "<= read record" and clear is not None:
-                add(*clear, False)
-                clear = None
-            elif text.startswith("record type after decrypt"):
-                reading = int(text.rpartition(" ")[2])
-        elif text == "before encrypt: output payload":
-            add(t, "sent", writing, data, True)
-            encrypting = True
-        elif text == "input payload after decrypt":
-            add(t, "received", reading, data, True)
-            reading, unread = DATA, None
-        elif text == "output record sent to network":
-            if not encrypting:
-                add(t, "sent", data[0], data[5:], False)
-            encrypting = False
-        elif text == "input record from network":
-            if clear is not None:
-                add(*clear, False)
-            clear = (t, "received", data[0], data[5:])
-    if clear is not None:
-        add(*clear, False)
-    if unread is not None:
-        t, way, _, data = unread
-        found.append({"t": t, "program": program, "way": way, "message": "unreadable record", "encrypted": True,
-                      "bytes": data})  # fmt: skip
-    return found
+    def _found(self, t: float, way: str, name: str, data: bytes, encrypted: bool) -> None:
+        try:
+            fields = decode(name, data, self.tls13)
+        except ValueError as e:
+            fields = {"undecoded": str(e)}
+        if name == "ServerHello":
+            self.tls13 = fields.get("version") == "TLS 1.3"
+        self.found.append({"t": t, "program": self.program, "way": way, "message": name, "encrypted": encrypted,
+                           "bytes": data, "fields": fields})  # fmt: skip
+
+
+def messages(events: Iterable[dict], program: str) -> list[dict]:
+    """What `program` sent and received, in its own order."""
+    reader = Reader(program)
+    found = [m for e in events if e["program"] == program for m in reader.feed(e)]
+    return found + reader.finish()

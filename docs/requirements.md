@@ -105,7 +105,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | TLS-1 | M | Mbed TLS is pinned to an upstream release. The project's changes to it are a series of patches, applied at build time, each small and explained. Moving to a newer release means rebasing the patches, with the tests run again. | done: pinned, with one patch |
 | TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | partial: [done for TLS 1.3 and 1.2](what-mbedtls-shows.md), not for mutual TLS or resumption |
 | TLS-3 | M | **Handshake states:** every step of the handshake state machine, for TLS 1.3 and TLS 1.2, on both sides, is an event with the state left and the state entered. | partial: as state numbers, without names |
-| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | partial: the bytes; fields not decoded |
+| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | partial: every message of the lab's handshakes, with its fields and bytes (`tests/test_fields.py`); not CertificateRequest or NewSessionTicket |
 | TLS-5 | M | **Decisions:** where a side chooses, the event says what it chose and from what: the version, the cipher suite, the group, the certificate (by SNI), the ALPN protocol, and the signature algorithm. | planned |
 | TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | partial: the chain, each issuer tried, and the result |
 | TLS-7 | M | **Alerts:** every alert sent or received is an event, with its level, its description, and the check or step that caused it. | planned |
@@ -118,13 +118,13 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| VIS-1 | M | A run's report is a sequence diagram between the client and the server, like tiny-test-harness's: each handshake message is an arrow, and each state change, decision, check and derived key is a note on its side. | planned |
-| VIS-2 | M | Each step opens to show its decoded fields and its bytes, and a short explanation of what it does, with a link to the RFC section (RFC 8446 for TLS 1.3, RFC 5246 for 1.2, RFC 6066 for SNI, RFC 7301 for ALPN, RFC 5280 for certificates). | planned |
-| VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | planned |
-| VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | planned |
+| VIS-1 | M | A run's report is a sequence diagram between the client and the server, like tiny-test-harness's: each handshake message is an arrow, and each state change, decision, check and derived key is a note on its side. | partial: the messages as arrows, and the events as notes; without explanations (`tests/test_report.py`) |
+| VIS-2 | M | Each step opens to show its decoded fields and its bytes, and a short explanation of what it does, with a link to the RFC section (RFC 8446 for TLS 1.3, RFC 5246 for 1.2, RFC 6066 for SNI, RFC 7301 for ALPN, RFC 5280 for certificates). | partial: fields and bytes; no explanations or RFC links |
+| VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | partial: alerts in red, with the certificate checks among the log events |
+| VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | done: `tests/test_report.py` |
 | VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | planned |
 | VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | planned |
-| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | planned |
+| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness 0.14.0, whose arrows between two programs were proposed for this |
 | VIS-8 | C | The web application shows the report of the run it just started. | planned |
 
 ### 4.5 The lessons (presets)
@@ -152,7 +152,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | planned |
+| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | partial: `scripts/setup.sh`; no web application yet |
 | QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | planned |
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | planned |
 | QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | planned |
@@ -195,3 +195,8 @@ be proposed to tiny-test-harness first, as VIS-7 says. With it, the lab
 uses the harness as a dependency, and adds only its explanations and RFC
 links on top of the report. Without it, the lab would draw its own
 diagram from the same journal.
+
+**Since then:** tiny-test-harness 0.14.0 (2026-12-22) draws those arrows, and the
+lab uses it. The harness stamps a record when it is stored, and two programs'
+events can arrive out of order, so the lab writes the journal after the run, in
+the order of the events' own times (`lab/report.py`).

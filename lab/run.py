@@ -8,7 +8,8 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --broken missing-intermediate
 
 Each run gets its own directory under runs/, with its certificates, its keys
-and events.jsonl. The keys are made for the run and never used again (SEC-2).
+the sequence diagram
+(handshake.html) and events.jsonl. The keys are made for the run and never used again (SEC-2).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from messages import messages
+from report import write_report
 
 ROOT = Path(__file__).parents[1]
 IMAGE = "tls-handshake-lab-unsafe"
@@ -153,6 +155,8 @@ def run(
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
+    title = f"TLS {tls}::{sni}, offering {client_alpn}" + (f", {broken}" if broken else "")
+    write_report(timeline, title, directory)
     return directory, timeline
 
 
@@ -178,7 +182,8 @@ def main() -> int:
                 lines.append((m["t"], f"{arrow}  {m['message']}  ({len(m['bytes'])} bytes, {lock})"))
     for t, line in sorted(lines):
         print(f"{(t - start) * 1000:7.1f} ms  {line}")
-    print(f"\n{len(timeline)} events in {directory.relative_to(ROOT)}/events.jsonl")
+    where = directory.relative_to(ROOT)
+    print(f"\nThe sequence diagram: {where}/handshake.html\nAll {len(timeline)} events: {where}/events.jsonl")
     return 0 if sum(e["event"] == "lab.done" for e in timeline) == 2 else 1
 
 

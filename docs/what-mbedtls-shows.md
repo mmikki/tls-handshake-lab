@@ -27,7 +27,8 @@ certificate's chain was refused.
 | TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The four traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
 | TLS-9 records | Each record's type, length and bytes, and when each side switches keys | Nothing |
 
-`lab/messages.py` rebuilds the messages from the debug output.
+`lab/messages.py` rebuilds the messages from the debug output, and
+`lab/fields.py` decodes them.
 `tests/test_run.py` checks that what one side sent is, byte for byte, what
 the other received.
 

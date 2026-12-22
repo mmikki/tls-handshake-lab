@@ -1,16 +1,10 @@
 """The lab's runs, and what Mbed TLS shows of them, in TLS 1.3 and 1.2."""
 
-import sys
-from pathlib import Path
-
 import pytest
-
-sys.path.insert(0, str(Path(__file__).parents[1] / "lab"))
-
+from conftest import BOTH, each_version, find
 from messages import messages
 from run import run
 
-BOTH = "hello/2,hello/1"
 FLIGHTS = {  # what each side sends up to its Finished
     "1.3": (
         ["ClientHello", "ChangeCipherSpec", "Finished"],
@@ -25,7 +19,6 @@ IN_THE_CLEAR = {
     "1.3": {"ClientHello", "ServerHello", "ChangeCipherSpec"},
     "1.2": {*FLIGHTS["1.2"][0], *FLIGHTS["1.2"][1]} - {"Finished"},
 }
-each_version = pytest.mark.parametrize("tls", ["1.3", "1.2"])
 
 
 def seen(timeline, program, way):
@@ -38,10 +31,6 @@ def sent_and_received(timeline, sender, receiver):
     assert got == sent[: len(got)]  # a side that has its answer needn't read the last alert
     assert all(name == "Alert close_notify" for name, _, _ in sent[len(got) :])
     return [name for name, _, _ in sent]
-
-
-def find(timeline, event, program):
-    return [e for e in timeline if e["event"] == event and e["program"] == program]
 
 
 @each_version
@@ -116,7 +105,7 @@ GOOD_CHAIN = [
 )  # fmt: skip
 def test_a_broken_certificate_is_refused_for_its_own_reason(tls, broken, refused, flag, alert, issuers):
     _, timeline = run("api.example", BOTH, BOTH, tls, broken)
-    tried = [(e["subject"], e["candidate"], e["from"], e["result"]) for e in find(timeline, "cert.issuer", "client")]
+    tried = [(e["subject"], e["candidate"], e["source"], e["result"]) for e in find(timeline, "cert.issuer", "client")]
     assert tried == issuers
     problems = {e["subject"]: e["flags"] for e in find(timeline, "cert.checked", "client") if e["flags"]}
     assert problems == {refused: flag}

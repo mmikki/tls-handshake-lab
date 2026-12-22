@@ -10,24 +10,14 @@
 # Each step's output is in build/check-<step>.log.
 set -eu
 cd "$(dirname "$0")/.."
-python_image=docker.io/library/python:3.13-slim
 tools=$PWD/build/tools
-
-# pytest and ruff, installed by a container's pip: the host needs none.
-install_tools() {
-    [ -f "$tools/.done" ] && cmp -s scripts/requirements.txt "$tools/.done" && return
-    rm -rf "$tools" && mkdir -p "$tools"
-    podman run --rm --volume "$PWD/scripts/requirements.txt:/r.txt:ro,Z" --volume "$tools:/tools:Z" "$python_image" \
-        pip install --quiet --root-user-action=ignore --require-hashes --only-binary :all: --target /tools -r /r.txt
-    cp scripts/requirements.txt "$tools/.done"
-}
 
 step_lint() {
     "$tools/bin/ruff" check --no-cache lab tests && "$tools/bin/ruff" format --no-cache --check lab tests
 }
 
 step_tests() {
-    podman build --tag tls-handshake-lab-unsafe . &&
+    scripts/setup.sh &&
         PYTHONPATH=$tools PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q
 }
 
@@ -49,7 +39,7 @@ for s in $steps; do
     case "$s" in lint | tests | upstream) ;; *) echo "unknown step $s" >&2; exit 2 ;; esac
 done
 mkdir -p build
-install_tools
+scripts/setup.sh tools
 for s in $steps; do
     rm -f "build/check-$s.ok"
     { "step_$s" >"build/check-$s.log" 2>&1 && : >"build/check-$s.ok"; } &
