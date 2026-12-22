@@ -12,7 +12,8 @@ certificate check and each derived key, explained, with links to the RFCs.
 
 **Status:** early. A client and a server do a TLS 1.3 or 1.2 handshake and a
 hello world, from the command line, and draw it as a sequence diagram; there is no web
-application yet, and the diagram's steps aren't explained yet.
+application yet. Click a step in the diagram to read what it does and why, with links
+to the RFCs.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
 TLS shows of a handshake, and what needed a patch, is in
 [docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).

@@ -6,8 +6,8 @@ import json
 import pytest
 from conftest import BOTH, each_version
 from messages import messages
-from report import sequence, write_report
-from run import run
+from report import for_the_lab, sequence, write_report
+from run import BROKEN, run
 
 
 def arrows(directory):
@@ -54,6 +54,54 @@ def test_the_client_hello_shows_what_it_asks_for():
 
 
 def test_a_run_that_said_nothing_still_has_a_report(tmp_path):
-    page = write_report([{"program": "server", "event": "lab.text", "text": "no such image"}], "TLS::nothing", tmp_path)
+    page = write_report(
+        [{"program": "server", "event": "lab.text", "text": "no such image"}], "TLS::nothing", tmp_path, "1.3"
+    )
     assert page.exists()
     assert json.dumps("failed") in page.read_text()
+
+
+STORY = ("cert.issuer", "cert.checked", "tls.sni", "tls.connected", "app.request", "app.answer", "lab.failed")
+
+
+def runs():
+    for tls in ("1.3", "1.2"):
+        yield pytest.param({"tls": tls}, id=tls)
+        yield pytest.param({"tls": tls, "sni": "unknown.example"}, id=f"{tls}-unknown-name")
+        yield pytest.param({"tls": tls, "client_alpn": "other/1"}, id=f"{tls}-no-protocol")
+        for broken in BROKEN:
+            yield pytest.param({"tls": tls, "broken": broken}, id=f"{tls}-{broken}")
+
+
+@pytest.mark.parametrize("choices", list(runs()))
+def test_every_step_of_the_story_is_explained(choices):
+    """VIS-2: each message, decision and check says what it does, and why."""
+    given = {"sni": "api.example", "client_alpn": BOTH, "server_alpn": BOTH, **choices}
+    directory, _ = run(**given)
+    model, drawn = arrows(directory)
+    notes = [s for s in model["steps"] if s["kind"] == "note" and s["record"]["attributes"].get("event") in STORY]
+    assert drawn and notes
+    for step in drawn + notes:
+        about = step["about"]
+        assert about and about["text"], step["label"]
+        text = " ".join(about["text"])
+        assert "None" not in text and "One side tells the other" not in text, text
+        for link in about["links"]:
+            assert link["url"].startswith("https://www.rfc-editor.org/rfc/rfc")
+    if choices["tls"] == "1.2":
+        linked = {link["title"] for step in drawn for link in step["about"]["links"]}
+        assert not any(title.startswith("RFC 8446") for title in linked), linked
+
+
+def test_the_checks_are_shown_from_the_start():
+    """VIS-3: the check that failed is in the diagram, before its alert."""
+    directory, _ = run("api.example", BOTH, BOTH, "1.3", "bad-signature")
+    page = (directory / "handshake.html").read_text()
+    model = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))
+    shown = [(s["label"], s["detail"], s["style"]) for s in model["steps"] if s["group"] == ""]
+    labels = [label for label, _, _ in shown]
+    failed = ("who issued api.example?", "Lab Intermediate (sent): bad signature", "rejected")
+    assert failed in shown
+    assert labels.index("api.example refused") < labels.index("Alert unknown_ca")
+    assert "who issued api.example?" in page
+    assert [p["role"] for p in model["participants"]] == ["TLS client", "TLS server"]

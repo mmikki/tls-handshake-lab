@@ -155,8 +155,10 @@ def run(
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
-    title = f"TLS {tls}::{sni}, offering {client_alpn}" + (f", {broken}" if broken else "")
-    write_report(timeline, title, directory)
+    title = f"TLS {tls}::Asking for {sni}, offering {client_alpn.replace(',', ', ')}"
+    if broken:
+        title += f": {BROKEN[broken]}"
+    write_report(timeline, title, directory, tls)
     return directory, timeline
 
 
