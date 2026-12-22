@@ -6,9 +6,9 @@
 #   scripts/setup.sh tools    only the tools
 set -eu
 cd "$(dirname "$0")/.."
-# tiny-test-harness 0.16.0 (the tag v0.16.0), from its source: it is plain Python.
-harness=624c5d7dbc6c70c9cde87b8cdc473d092137cb2e059f69eacccda398edf67c2b
-harness_sha256=ac0f454bf921208d36ddd6984310349d764eb389065c487578f337a358ffe13b
+# tiny-test-harness 0.16.1 (the tag v0.16.1), from its source: it is plain Python.
+harness=8d46f46bae998ca0794a32e185a8a3bbb74b584936e3ada8bd81ad4b52d4fa13
+harness_sha256=3c0d5d6c5c90beceebb3611f6c9abcb329757f547364b49b05ec665d7c810868
 python_image=docker.io/library/python:3.13-slim
 tools=$PWD/build/tools
 

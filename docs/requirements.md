@@ -123,8 +123,8 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | done: the failed check in red, before its alert (`tests/test_report.py`) |
 | VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | done: `tests/test_report.py` |
 | VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | planned |
-| VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | planned |
-| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0), explanations on a step (0.15.0) and a page in the lab's words (0.16.0) were proposed for this |
+| VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | done: a run beside the one before it, or a setup in both versions of TLS, with a table of what differs (`lab/compare.py`, `tests/test_compare.py`) |
+| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0), explanations on a step (0.15.0) a page in the lab's words (0.16.0), and one that loads nothing and keeps a step's details in view (0.16.1) were proposed for this |
 | VIS-8 | C | The web application shows the report of the run it just started. | done: `tests/test_web.py` |
 
 ### 4.5 The lessons (presets)
@@ -136,7 +136,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | LES-3 | M | **ALPN picks the protocol:** the client's offer and the server's preference decide the hello world protocol; and no protocol in common (`no_application_protocol`). | done: two lessons on the page |
 | LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | partial: four lessons on the page, two of them with a client that doesn't check, and the rest as choices; the client's check of a wrong usage can't be shown yet |
 | LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | done: two lessons on the page, and the untrusted one as a choice (`tests/test_run.py`) |
-| LES-6 | S | **TLS 1.2 and TLS 1.3 compared:** the same setup in both, side by side (VIS-6). | planned |
+| LES-6 | S | **TLS 1.2 and TLS 1.3 compared:** the same setup in both, side by side (VIS-6). | done: a button on the page (`tests/test_web.py`) |
 | LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | partial: HelloRetryRequest, as a lesson |
 
 ## 5. Security

@@ -1,5 +1,6 @@
 """The web application: set up a client and a server on a page, run the
-handshake, and read its explained diagram (CFG-1, CFG-6, VIS-8).
+handshake, and read its explained diagram (CFG-1, CFG-6, VIS-8). Two runs
+can be shown side by side (VIS-6).
 
     python3 lab/web.py                  # http://localhost:8600
     python3 lab/web.py --port 9000
@@ -23,6 +24,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from compare import differences
 from run import ROOT, run
 from scenario import (
     BOTH,
@@ -76,12 +78,20 @@ pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--l
 .report nav { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 10px 20px; background: var(--panel);
   border-bottom: 1px solid var(--line); }
 a { color: var(--accent); }
+.against { padding: 10px 14px; background: var(--tint); border-left: 4px solid var(--accent); }
+.compare main { max-width: 1800px; } .compare table { border-collapse: collapse; width: 100%; background: var(--panel); margin: 16px 0; }
+.compare th, .compare td { border: 1px solid var(--line); padding: 7px 12px; text-align: left; vertical-align: top; }
+.compare tbody th { font-weight: 600; width: 20%; } .compare td { width: 40%; overflow-wrap: anywhere; }
+.compare .differs td { background: var(--tint); }
+.compare .sides { grid-template-columns: 1fr 1fr; gap: 12px; } .compare section { min-width: 0; }
+.compare iframe { width: 100%; height: 85vh; border: 1px solid var(--line); border-radius: 6px; }
+@media (max-width: 900px) { .compare .sides { grid-template-columns: 1fr; } }
 .report iframe { flex: 1; width: 100%; border: 0; }
 """
 
 
-def query(setup: dict[str, str]) -> str:
-    return "?" + urllib.parse.urlencode(setup)
+def query(setup: dict[str, str], against: str = "") -> str:
+    return "?" + urllib.parse.urlencode(setup | ({"against": against} if against else {}))
 
 
 def page(title: str, body: str, kind: str = "") -> str:
@@ -104,13 +114,21 @@ def field(name: str, choice: Choice, chosen: str) -> str:
     )
 
 
-def setup_page(setup: dict[str, str]) -> str:
-    presets = ""
+def setup_page(setup: dict[str, str], against: str = "") -> str:
+    presets, kept, beside = "", "", ""
+    both = '<button class="second" name="both" value="tls">Run it in TLS 1.2 and 1.3, side by side</button>'
+    if against:
+        both = ""  # one comparison at a time
+        kept = f'<input type="hidden" name="against" value="{against}">'
+        beside = (
+            '<p class="against">The next run is shown <strong>beside the one before it</strong>. Change what you want to '
+            f'compare, or pick a lesson. <a href="/{html.escape(query(setup))}">Run it on its own instead</a></p>'
+        )
     for title, about, changes in PRESETS:
         preset = DEFAULTS | changes
         current = ' aria-current="true"' if preset == setup else ""
         presets += (
-            f'<a href="/{html.escape(query(preset))}"{current}><strong>{html.escape(title)}</strong>'
+            f'<a href="/{html.escape(query(preset, against))}"{current}><strong>{html.escape(title)}</strong>'
             f"<span>{html.escape(about)}</span></a>"
         )
 
@@ -120,14 +138,15 @@ def setup_page(setup: dict[str, str]) -> str:
     return page(
         "TLS handshake lab",
         f"""<main><header><h1>TLS handshake lab</h1>
-<p>Set up a client and a server, run a real handshake between them, and read what each step does and why.</p></header>
+<p>Set up a client and a server, run a real handshake between them, and read what each step does and why.</p></header>{beside}
 <h2>Start from a lesson</h2><nav class="presets" aria-label="Lessons">{presets}</nav>
-<form method="post" action="/run"><h2>The setup</h2>
+<form method="post" action="/run">{kept}<h2>The setup</h2>
 <div class="sides"><fieldset><legend>Client</legend>{fields(CLIENT)}</fieldset>
 <fieldset><legend>Server</legend>{fields(SERVER)}</fieldset></div>
 <fieldset class="both"><legend>Certificates</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
-<button>Run the handshake</button> <small>It takes a few seconds: two containers start, talk and are removed.</small></form>
+<button>Run the handshake</button> {both}
+<small>It takes a few seconds: two containers start, talk and are removed.</small></form>
 <form class="open" method="post" action="/open" enctype="multipart/form-data">
 <label for="file">Or open a setup you saved</label><input type="file" id="file" name="file" accept=".json" required>
 <button class="second">Open it</button> <small>A run's page saves its setup as a file, to keep or to share.
@@ -142,11 +161,40 @@ def report_page(ident: str, setup: dict[str, str]) -> str:
         "A handshake, explained",
         f"""<nav><a href="/{html.escape(query(setup))}">Change the setup</a><a href="/">Start over</a>
 <a href="/setup.json{html.escape(query(setup))}">Save this setup</a>
+<a href="/{html.escape(query(setup, ident))}">Compare with another setup</a>
 <span>Click a step to read what it does and why.</span>
 <a href="/runs/{ident}/handshake.html" target="_blank" rel="noopener">The diagram on its own</a></nav>
 <iframe src="/runs/{ident}/handshake.html" title="The sequence diagram of the handshake"
  sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>""",
         "report",
+    )
+
+
+def compare_page(first: str, second: str) -> str:
+    chosen, came = differences(ROOT / "runs" / first, ROOT / "runs" / second)
+
+    def table(title: str, rows: list[tuple[str, str, str]]) -> str:
+        shown = "".join(
+            f'<tr{" class=differs" if a != b else ""}><th scope="row">{html.escape(name)}</th>'
+            f"<td>{html.escape(a)}</td><td>{html.escape(b)}</td></tr>"
+            for name, a, b in rows
+        )
+        return (
+            f'<table><thead><tr><th scope="col">{title}</th><th scope="col">Left</th><th scope="col">Right</th></tr></thead>'
+            f"<tbody>{shown}</tbody></table>"
+        )
+
+    setups = table("What was chosen differently", chosen) if chosen else "<p>Both runs have the same setup.</p>"
+    diagrams = "".join(
+        f"""<section><h2>{side} <a href="/runs/{ident}">on its own</a></h2><iframe src="/runs/{ident}/handshake.html"
+ title="The sequence diagram of the run on the {side.lower()}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe></section>"""
+        for side, ident in (("Left", first), ("Right", second))
+    )
+    return page(
+        "Two handshakes, side by side",
+        f"""<main><header><h1>Two handshakes, side by side</h1></header><a href="/">Start over</a>
+{setups}{table("What came of it", came)}<div class="sides">{diagrams}</div></main>""",
+        "compare",
     )
 
 
@@ -158,9 +206,29 @@ def error_page(title: str, text: str, detail: str = "") -> str:
     )
 
 
+def has_run(ident: str) -> bool:
+    """Whether it is the name of a finished run, and nothing else."""
+    made = ROOT / "runs" / ident
+    return bool(RUN.fullmatch(ident)) and all(
+        (made / name).is_file() for name in ("setup.json", "events.jsonl", "handshake.html")
+    )
+
+
+def read_form(text: str) -> tuple[dict[str, str], str, bool]:
+    """The setup in a query or a form, where the choices left out are the
+    defaults; the run to compare it with, or ""; and whether to run it in both
+    versions of TLS."""
+    given = dict(urllib.parse.parse_qsl(text, keep_blank_values=True, max_num_fields=len(CHOICES) + 2))
+    against, both = given.pop("against", ""), given.pop("both", "")
+    if against and not has_run(against):
+        raise ValueError("The run to compare with isn't there any more.")
+    if both not in ("", "tls"):
+        raise ValueError("The lab can't run that side by side.")
+    return checked(given), against, bool(both)
+
+
 def read_setup(text: str) -> dict[str, str]:
-    """The choices in a query or a form; those left out are the defaults."""
-    return checked(dict(urllib.parse.parse_qsl(text, keep_blank_values=True, max_num_fields=len(CHOICES))))
+    return read_form(text)[0]
 
 
 def uploaded(kind: str, body: bytes) -> bytes:
@@ -224,22 +292,29 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/style.css":
             return self.reply(200, STYLE, "text/css")
-        parts = url.path.strip("/").split("/")
         try:
-            setup = read_setup(url.query)
+            setup, against, _ = read_form(url.query)
         except ValueError as e:
             return self.reply(400, error_page("This can't be set up", str(e)))
-        if url.path == "/setup.json":
+        try:
+            return self.show(url.path, setup, against)
+        except ValueError as e:  # a setup that this version of the lab doesn't have
+            return self.reply(400, error_page("This run can't be shown", str(e)))
+
+    def show(self, path: str, setup: dict[str, str], against: str) -> None:
+        parts = path.strip("/").split("/")
+        if path == "/setup.json":
             return self.reply(200, dump(setup), "application/json", save_as="tls-handshake-setup.json")
-        if url.path == "/":
-            return self.reply(200, setup_page(setup))
-        if parts[0] == "runs" and len(parts) in (2, 3) and RUN.fullmatch(parts[1]):
-            report = ROOT / "runs" / parts[1] / "handshake.html"
-            if report.is_file():
-                if len(parts) == 2:
-                    return self.reply(200, report_page(parts[1], setup))
-                if parts[2] == "handshake.html":
-                    return self.reply(200, report.read_text(), policy=REPORT_POLICY)
+        if path == "/":
+            return self.reply(200, setup_page(setup, against))
+        if parts[0] == "runs" and len(parts) in (2, 3) and has_run(parts[1]):
+            directory = ROOT / "runs" / parts[1]
+            if len(parts) == 2:
+                return self.reply(200, report_page(parts[1], load((directory / "setup.json").read_bytes())))
+            if parts[2] == "handshake.html":
+                return self.reply(200, (directory / parts[2]).read_text(), policy=REPORT_POLICY)
+        if parts[0] == "compare" and len(parts) == 3 and has_run(parts[1]) and has_run(parts[2]):
+            return self.reply(200, compare_page(parts[1], parts[2]))
         return self.reply(404, error_page("Not found", "There is no such page or run."))
 
     def do_POST(self) -> None:
@@ -258,19 +333,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/open":
                 setup = load(uploaded(self.headers.get("Content-Type", ""), body))
                 return self.reply(303, "", location="/" + query(setup))
-            setup = read_setup(body.decode("ascii"))
+            setup, against, both = read_form(body.decode("ascii"))
         except ValueError as e:
             return self.reply(400, error_page("This can't be set up", str(e)))
+        setups = [setup | {"tls": version} for version in ("1.2", "1.3")] if both else [setup]
+        done = [against] if against and not both else []
         try:
             with self.server.one_run:
-                directory, timeline = run(setup)
+                runs = [run(each) for each in setups]
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             self.log_error("the run failed: %r", e)
             return self.reply(500, error_page("The run failed", "The lab couldn't run the handshake.", str(e)))
-        if not any("t" in e for e in timeline):  # neither program started, so there is no handshake to show
-            said = "\n".join(e["text"] for e in timeline if "text" in e)
-            return self.reply(500, error_page("The run failed", "The programs didn't start.", said))
-        return self.reply(303, "", location=f"/runs/{directory.name}{query(setup)}")
+        for directory, timeline in runs:
+            if not any("t" in e for e in timeline):  # neither program started, so there is no handshake to show
+                said = "\n".join(e["text"] for e in timeline if "text" in e)
+                return self.reply(500, error_page("The run failed", "The programs didn't start.", said))
+            done.append(directory.name)
+        return self.reply(303, "", location="/" + "/".join(["runs" if len(done) == 1 else "compare", *done]))
 
 
 class Lab(ThreadingHTTPServer):

@@ -1,6 +1,7 @@
 """The web application: a setup in, an explained diagram out, and nobody
 else can start a run (SEC-1, SEC-3)."""
 
+import html
 import http.client
 import re
 import threading
@@ -189,3 +190,55 @@ def test_a_file_that_is_no_setup_is_refused(lab, content):
 
 def test_another_site_cannot_open_a_file_either(lab):
     assert upload(lab, web.dump(web.DEFAULTS).encode(), Origin="https://evil.example")[0].status == 403
+
+
+def test_a_setup_runs_in_both_versions_side_by_side(lab):
+    answer, _ = start(lab, {"sni": "shop.example", "both": "tls"})
+    where = answer.headers["Location"]
+    assert answer.status == 303 and where.startswith("/compare/")
+    answer, text = ask(lab, "GET", where)
+    assert answer.status == 200 and "script" not in answer.headers["Content-Security-Policy"]
+    assert "<td>TLS 1.2</td><td>TLS 1.3</td>" in text and "Host name" not in text  # only what differs
+    diagrams = re.findall(r'<iframe src="([^"]+)"', text)
+    assert [path.split("/")[2] for path in diagrams] == where.split("/")[2:]
+    for path, version in zip(diagrams, ("TLS 1.2", "TLS 1.3"), strict=True):
+        assert f'"{version}"' in ask(lab, "GET", path)[1]
+
+
+def test_the_next_run_is_shown_beside_the_one_before(lab):
+    first = start(lab, {"tls": "1.2"})[0].headers["Location"]
+    ident = first.split("/")[2]
+    _, text = ask(lab, "GET", first)
+    link = html.unescape(re.search(r'href="([^"]+)">Compare with another setup', text)[1])
+    _, text = ask(lab, "GET", link)
+    assert f'name="against" value="{ident}"' in text and 'value="1.2" selected' in text
+    lessons = re.findall(r'<a href="/([^"]+)"[^>]*><strong>', text)
+    assert len(lessons) == len(web.PRESETS) and all(f"against={ident}" in lesson for lesson in lessons)
+    second = start(lab, {"tls": "1.2", "broken": "expired", "against": ident})[0].headers["Location"]
+    assert re.fullmatch(rf"/compare/{ident}/{web.RUN.pattern}", second)
+    assert "the server&#x27;s certificate has expired" in ask(lab, "GET", second)[1]
+
+
+@pytest.mark.parametrize("wrong", [
+    {"against": "20260101-000000-00000000"}, {"against": "../../etc"}, {"against": '"><script>'}, {"both": "x"},
+], ids=str)  # fmt: skip
+def test_only_a_run_of_the_lab_can_be_compared_with(lab, no_runs, wrong):
+    assert start(lab, wrong)[0].status == 400
+    answer, text = ask(lab, "GET", "/?" + urllib.parse.urlencode(wrong))
+    assert answer.status == 400 and "<script>" not in text
+    ident = urllib.parse.quote(wrong.get("against", "x"), safe="")
+    assert ask(lab, "GET", f"/compare/{ident}/{ident}")[0].status == 404
+
+
+def test_a_run_of_another_version_of_the_lab_is_explained(lab, tmp_path, monkeypatch):
+    ident = "20260101-000000-00000000"
+    (tmp_path / "runs" / ident).mkdir(parents=True)
+    (tmp_path / "runs" / ident / "events.jsonl").write_text("")
+    (tmp_path / "runs" / ident / "handshake.html").write_text("")
+    (tmp_path / "runs" / ident / "setup.json").write_text(
+        web.dump(web.DEFAULTS).replace('"version": 1', '"version": 9')
+    )
+    monkeypatch.setattr(web, "ROOT", tmp_path)
+    for path in (f"/runs/{ident}", f"/compare/{ident}/{ident}"):
+        answer, text = ask(lab, "GET", path)
+        assert answer.status == 400 and "another version" in text
