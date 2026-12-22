@@ -30,7 +30,8 @@ python3 lab/run.py --tls 1.2                          # the older handshake
 python3 lab/run.py --broken missing-intermediate      # a certificate refused; --help lists them
 ```
 
-Each run's events and certificates are kept in `runs/`.
+Each run's events and certificates are kept in `runs/`. `scripts/check.sh`
+runs the tests and the other checks, as CI does.
 
 **Not for production.** The instrumented Mbed TLS records keys and
 secrets on purpose, so that the key schedule can be shown. Every key in

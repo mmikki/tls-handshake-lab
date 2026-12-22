@@ -111,7 +111,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | TLS-7 | M | **Alerts:** every alert sent or received is an event, with its level, its description, and the check or step that caused it. | planned |
 | TLS-8 | S | **The key schedule:** each secret derived (for TLS 1.3, the early, handshake and master secrets and the traffic secrets), with the label used. The values are recorded, as the keys are throwaway (SEC-2). | planned |
 | TLS-9 | S | **Records:** each TLS record sent or received, with its content type, length, and whether it was encrypted and with which keys. | planned |
-| TLS-10 | M | The events are written in one structured, machine-readable format, documented with each event's fields. The instrumented library can be built without them, and that build behaves exactly like upstream. | partial: JSON lines, and a build without the patch's events; the format is not documented |
+| TLS-10 | M | The events are written in one structured, machine-readable format, documented with each event's fields. The instrumented library can be built without them, and that build behaves exactly like upstream. | partial: JSON lines, and a build without the patch's events; `scripts/check.sh upstream` checks that build in CI; the format is not documented |
 | TLS-11 | C | Patches that would help Mbed TLS's own users, such as clearer verification reasons, are offered upstream once they work here. | planned |
 
 ### 4.4 The report

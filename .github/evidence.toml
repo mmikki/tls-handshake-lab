@@ -1,0 +1,85 @@
+# The evidence pack's adapter (mmikki/dev-process, evidence/README.md):
+# the areas a change can touch, in order, the first match wins; their
+# markers; and the gate log's rules.
+
+[areas.process]
+paths = [".github/**", "scripts/**", "CLAUDE.md", "pyproject.toml", ".gitignore"]
+markers = ["process"]
+
+[areas.patches]
+paths = ["patches/**"]
+markers = ["sensitive"]
+
+# What runs in the containers, and how closed they are (SEC-1, SEC-4).
+[areas.containers]
+paths = ["Containerfile", ".containerignore", "lab/run.py"]
+markers = ["sensitive"]
+
+[areas.programs]
+paths = ["src/**"]
+
+[areas.lab]
+paths = ["lab/**"]
+
+[areas.tests]
+paths = ["tests/**"]
+
+[areas.docs]
+paths = ["docs/**", "README.md", "LICENSE"]
+markers = ["docs"]
+
+# The gate log (release-process.md, section 15.1): each rule's pattern
+# makes its gate weaker when a match is removed, or when one is added.
+
+[[gates]]
+id = "G1"
+paths = ["tests/**.py"]
+removed = '^\s*(?:async\s+)?def\s+(test_\w+)'
+renames = true
+
+[[gates]]
+id = "G2"
+paths = ["tests/**.py"]
+added = 'pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\('
+
+[[gates]]
+id = "G4"
+paths = ["lab/**.py", "tests/**.py"]
+added = '#\s*noqa\b[:\w, ]*|#\s*type:\s*ignore\b(?:\[[\w, -]+\])?'
+
+[[gates]]
+id = "G4"
+paths = ["pyproject.toml"]
+added = '^\s*(?:extend-)?(?:ignore|exclude|per-file-ignores)\s*=.*'
+
+[[gates]]
+id = "G5"
+paths = ["Containerfile"]
+removed = '(-Wall|-Wextra|-Werror|--fuzz=0|sha256sum -c)'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = '^(step_\w+)\(\)'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = '^steps=\$\{\*:-([\w ]+)\}'
+words = true
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = '^  ([a-z][\w-]*):\s*$'
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = 'run:\s*scripts/check\.sh ([\w ]+)'
+words = true
+
+[[gates]]
+id = "G6"
+paths = [".github/settings-expected.json"]
+removed = '"([^"]+ \(app \d+\))"'

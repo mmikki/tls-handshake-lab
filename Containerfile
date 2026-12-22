@@ -13,10 +13,11 @@ RUN curl -fsSLo /tmp/m.tar.bz2 "https://github.com/Mbed-TLS/mbedtls/releases/dow
     && mkdir /mbedtls && tar -xjf /tmp/m.tar.bz2 -C /mbedtls --strip-components=1 && rm /tmp/m.tar.bz2
 # The lab's patches, exactly as they were made: --fuzz=0 refuses a patch that
 # only nearly fits. Built with LAB_EVENTS empty, they compile to nothing
-# (TLS-10).
+# (TLS-10): scripts/check.sh upstream compares that with LAB_PATCHES=no.
 ARG LAB_EVENTS=-DMBEDTLS_LAB_EVENTS
+ARG LAB_PATCHES=yes
 COPY patches /patches
-RUN for p in /patches/*.patch; do patch -d /mbedtls -p1 --fuzz=0 < "$p" || exit 1; done
+RUN [ "$LAB_PATCHES" = no ] || for p in /patches/*.patch; do patch -d /mbedtls -p1 --fuzz=0 < "$p" || exit 1; done
 RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=$LAB_EVENTS" -DCMAKE_INSTALL_PREFIX=/opt/mbedtls \
         -DENABLE_TESTING=Off -DENABLE_PROGRAMS=Off \
     && cmake --build /build && cmake --install /build

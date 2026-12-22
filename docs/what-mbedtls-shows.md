@@ -60,8 +60,8 @@ which one, whether it was trusted or sent, and what came of it:
 | Unknown root | the intermediate sent: issuer | **no issuer found** |
 
 The patch only adds calls and changes no decision. Built without
-`MBEDTLS_LAB_EVENTS`, `x509_crt.c` compiles to the same object file, byte for
-byte, as without the patch (TLS-10; compared by hand, not in a test).
+`MBEDTLS_LAB_EVENTS`, the libraries are the same, byte for byte, as without
+the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
 
 ## What the lab shows that may surprise
 
