@@ -2,6 +2,9 @@
 # upstream release's archive, pinned by its SHA-256.
 # UNSAFE FOR ANY OTHER USE: the programs print keys and secrets on purpose
 # (SEC-2).
+# Each stage that uses LAB_EVENTS names it again: Podman 4 doesn't pass a
+# stage's arguments on to the stages built from it, as Podman 5 does.
+ARG LAB_EVENTS=-DMBEDTLS_LAB_EVENTS
 FROM docker.io/library/debian:trixie-slim AS mbedtls
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bzip2 ca-certificates cmake curl gcc libc6-dev ninja-build patch python3 \
@@ -14,7 +17,7 @@ RUN curl -fsSLo /tmp/m.tar.bz2 "https://github.com/Mbed-TLS/mbedtls/releases/dow
 # The lab's patches, exactly as they were made: --fuzz=0 refuses a patch that
 # only nearly fits. Built with LAB_EVENTS empty, they compile to nothing
 # (TLS-10): scripts/check.sh upstream compares that with LAB_PATCHES=no.
-ARG LAB_EVENTS=-DMBEDTLS_LAB_EVENTS
+ARG LAB_EVENTS
 ARG LAB_PATCHES=yes
 COPY patches /patches
 RUN [ "$LAB_PATCHES" = no ] || for p in /patches/*.patch; do patch -d /mbedtls -p1 --fuzz=0 < "$p" || exit 1; done
@@ -23,6 +26,7 @@ RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_F
     && cmake --build /build && cmake --install /build
 
 FROM mbedtls AS programs
+ARG LAB_EVENTS
 COPY src /src
 RUN mkdir /out && for p in client server; do \
         gcc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O1 $LAB_EVENTS -I/opt/mbedtls/include \
