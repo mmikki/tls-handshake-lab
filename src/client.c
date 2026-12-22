@@ -1,7 +1,8 @@
 /* The lab's client: one connection, one hello, then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN] SUITES GROUPS CRT KEY
- * The SNI is also the name the server's certificate must have. CRT and KEY are
- * the client's own, for a server that asks, or "-". */
+ *   lab-client HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY
+ * The server's certificate must come from CA and be for NAME. CRT and KEY are
+ * the client's own, for a server that asks. "-" is for none: no check at all
+ * without a CA, no check of the name, no SNI, no certificate of its own. */
 #include "lab.h"
 
 #include <signal.h>
@@ -15,13 +16,13 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 11) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN] SUITES GROUPS CRT KEY\n", argv[0]);
+    if (argc != 12) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
     const char *alpn[LAB_MAX_ALPN + 1];
-    lab_split(argv[6], alpn);
+    lab_split(argv[7], alpn);
 
     mbedtls_net_context conn;
     mbedtls_ssl_config conf;
@@ -37,7 +38,8 @@ int main(int argc, char **argv)
     if (psa_crypto_init() != PSA_SUCCESS) {
         return lab_fail("psa_crypto_init", 0);
     }
-    int ret = mbedtls_x509_crt_parse_file(&ca, argv[4]);
+    int checks = strcmp(argv[4], "-") != 0;
+    int ret = checks ? mbedtls_x509_crt_parse_file(&ca, argv[4]) : 0;
     if (ret != 0) {
         return lab_fail("ca", ret);
     }
@@ -46,14 +48,18 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    if (lab_set_version(&conf, argv[3]) != 0 || lab_set_suites_and_groups(&conf, argv[7], argv[8]) != 0) {
+    if (lab_set_version(&conf, argv[3]) != 0 || lab_set_suites_and_groups(&conf, argv[8], argv[9]) != 0) {
         return 2;
     }
-    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(&conf, &ca, NULL);
-    if (strcmp(argv[9], "-") != 0 &&
-        ((ret = mbedtls_x509_crt_parse_file(&own, argv[9])) != 0 ||
-         (ret = mbedtls_pk_parse_keyfile(&key, argv[10], NULL)) != 0 ||
+    /* A real client always checks. This one can leave it out, to show why. */
+    mbedtls_ssl_conf_authmode(&conf, checks ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
+    if (checks) {
+        mbedtls_ssl_conf_ca_chain(&conf, &ca, NULL);
+    }
+    lab_expect(strcmp(argv[6], "-") != 0 ? argv[6] : NULL);
+    if (strcmp(argv[10], "-") != 0 &&
+        ((ret = mbedtls_x509_crt_parse_file(&own, argv[10])) != 0 ||
+         (ret = mbedtls_pk_parse_keyfile(&key, argv[11], NULL)) != 0 ||
          (ret = mbedtls_ssl_conf_own_cert(&conf, &own, &key)) != 0)) {
         return lab_fail("own certificate", ret);
     }
@@ -61,7 +67,8 @@ int main(int argc, char **argv)
         return lab_fail("alpn", ret);
     }
     lab_observe_conf(&conf, 4);
-    if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0 || (ret = mbedtls_ssl_set_hostname(&ssl, argv[5])) != 0) {
+    if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0 ||
+        (ret = mbedtls_ssl_set_hostname(&ssl, strcmp(argv[5], "-") != 0 ? argv[5] : NULL)) != 0) {
         return lab_fail("setup", ret);
     }
     lab_observe_ssl(&ssl);

@@ -69,6 +69,7 @@ STORY = (
     "cert.issuer",
     "cert.checked",
     "cert.unfit",
+    "cert.unchecked",
     "tls.sni",
     "tls.connected",
     "app.request",
@@ -85,6 +86,10 @@ def runs():
         yield pytest.param({"tls": tls, "server_groups": "secp256r1"}, id=f"{tls}-other-group")
         yield pytest.param({"tls": tls, "ciphers": "aes128", "server_ciphers": "chacha20"}, id=f"{tls}-no-cipher")
         yield pytest.param({"tls": tls, "groups": "secp256r1", "server_groups": "secp384r1"}, id=f"{tls}-no-group")
+        yield pytest.param({"tls": tls, "sni": "none"}, id=f"{tls}-no-sni")
+        yield pytest.param({"tls": tls, "trusts": "intermediate"}, id=f"{tls}-trusts-intermediate")
+        for checks in ("no-name", "nothing"):
+            yield pytest.param({"tls": tls, "checks": checks, "broken": "wrong-name"}, id=f"{tls}-checks-{checks}")
         for auth in ("optional", "required"):
             for own in ("", *CLIENT):
                 choices = {"tls": tls, "client_auth": auth, "client_cert": own}
@@ -135,3 +140,24 @@ def test_an_alert_the_client_cannot_read_says_so():
     refused = next(s for s in drawn if s["label"] == "Alert certificate_expired")
     assert refused["source"] == "server" and "read_by_client=False" in refused["detail"]
     assert "The client never learns this" in " ".join(refused["about"]["text"])
+
+
+@pytest.mark.parametrize("checks, said, not_said", [
+    ("", "It also names api.example", "nobody has checked"),
+    ("no-name", "Whether it names the right host, nobody has checked", "It also names"),
+])  # fmt: skip
+def test_the_name_is_said_to_be_checked_only_if_it_was(checks, said, not_said):
+    directory, _ = run(checks=checks)
+    model, _ = arrows(directory)
+    text = " ".join(" ".join(s["about"]["text"]) for s in model["steps"] if s.get("about"))
+    assert said in text and not_said not in text
+
+
+@each_version
+@pytest.mark.parametrize("checks, label", [("no-name", "name not checked"), ("nothing", "certificate not checked")])
+def test_a_check_left_out_shows_whose_certificate_it_was(tls, checks, label):
+    directory, _ = run(tls=tls, checks=checks, broken="wrong-name", client_auth="required", client_cert="good")
+    model = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))
+    assert (label, "it is for wrong.example", "rejected") in [
+        (s["label"], s["detail"], s["style"]) for s in model["steps"]
+    ]

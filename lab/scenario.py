@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from certificates import BROKEN, KEYS, NAMES
+from certificates import BROKEN, KEYS, NAMES, SERVER_TRUSTS, TRUSTS
 from certificates import CLIENT as CLIENT_CERTIFICATES
 
 
@@ -40,12 +40,16 @@ def groups(*values: str) -> dict[str, str]:
     return {"": "all that Mbed TLS has, x25519 first", **{v: v.replace(",", ", then ") for v in values}}
 
 
+# A client that sends no SNI still wants a host.
+NO_SNI, UNSAID = "none", "api.example"
+
 CLIENT = {
     "sni": Choice(
         "Host name (SNI)",
         "The host the client asks for, in its first message. The server picks the certificate by it.",
         {"api.example": "api.example", "shop.example": "shop.example",
-         "other.example": "other.example, which the server doesn't have"},
+         "other.example": "other.example, which the server doesn't have",
+         NO_SNI: f"none: it wants {UNSAID}, but doesn't say so"},
     ),
     "alpn": Choice(
         "Protocols it offers (ALPN)",
@@ -70,6 +74,21 @@ CLIENT = {
         "password.",
         {"": "none", **CLIENT_CERTIFICATES},
     ),
+    "checks": Choice(
+        "What it checks",
+        "A client must check both: who vouches for the certificate, and that it names the host. Code that leaves one out "
+        "works just as well, until someone attacks.",
+        {
+            "": "who issued the certificate, and its name",
+            "no-name": "who issued it, but not its name",
+            "nothing": "nothing: it takes any certificate",
+        },
+    ),
+    "trusts": Choice(
+        "Whom it trusts",
+        "Any CA in the client's list can vouch for any host, so a shorter list leaves fewer to rely on.",
+        TRUSTS,
+    ),
 }  # fmt: skip
 SERVER = {
     "server_alpn": Choice(
@@ -85,6 +104,12 @@ SERVER = {
             "optional": "asks, and goes on without a good one",
             "required": "demands a good one",
         },
+    ),
+    "server_trusts": Choice(
+        "Whom it trusts, for clients",
+        "Matters only if it asks for a certificate. The CAs for clients needn't be those for servers, and here they "
+        "aren't.",
+        SERVER_TRUSTS,
     ),
     "server_ciphers": Choice("Ciphers it takes", "With none in common, the handshake fails.", CIPHERS),
     "server_groups": Choice(
@@ -116,7 +141,8 @@ CERTIFICATES = {
     ),
     "broken": Choice(
         "Mistake",
-        "With any of these, the handshake should fail. The diagram shows which check failed, if the client got to one.",
+        "With any of these, the handshake should fail, unless the client doesn't check for it. The diagram shows which "
+        "check failed, if the client got to one.",
         {"": "none", **BROKEN},
     ),
 }
@@ -138,6 +164,8 @@ PRESETS = [
     ("A host nobody serves", "The server refuses the name, before it sends any certificate.", {"sni": "other.example"}),
     ("The server's order decides", "The client prefers hello/2, the server hello/1.",
      {"server_alpn": "hello/1,hello/2"}),
+    ("The host left unsaid", "Without SNI the server can only guess, and sends another host's certificate.",
+     {"sni": NO_SNI}),
     ("No protocol in common", "ALPN fails, and the handshake with it.", {"alpn": "hello/9"}),
     ("A wrong guess", "The client sends an x25519 key, but the server wants secp256r1: one more round trip.",
      {"server_groups": "secp256r1"}),
@@ -147,6 +175,10 @@ PRESETS = [
      {"broken": "bad-signature"}),
     ("A forgotten intermediate", "An easy mistake to make on a real server: the chain has a gap.",
      {"broken": "missing-intermediate"}),
+    ("A name nobody checked", "A CA vouches for the certificate, but for another host. The client doesn't notice.",
+     {"broken": "wrong-name", "checks": "no-name"}),
+    ("A client that checks nothing", "Everything is encrypted, and anyone could be at the other end.",
+     {"broken": "untrusted-root", "checks": "nothing"}),
     ("One certificate for every host", "*.example covers shop.example too, so both hosts get the same certificate.",
      {"sni": "shop.example", "names": "wildcard"}),
     ("A longer chain, in RSA", "Two intermediates to check, and a Certificate message several times larger.",
@@ -174,6 +206,10 @@ def checked(given: dict) -> dict[str, str]:
     setup = DEFAULTS | given
     if setup["broken"] == "missing-intermediate" and setup["intermediates"] == "0":
         raise ValueError("There is no intermediate to forget: choose one or two, or another mistake.")
+    if setup["trusts"] == "intermediate" and setup["intermediates"] == "0":
+        raise ValueError("There is no intermediate to trust: choose one or two, or trust the root.")
+    if setup["trusts"] and setup["broken"] == "untrusted-root":
+        raise ValueError(f"The mistake says that {BROKEN['untrusted-root']}, so leave whom it trusts at Lab Root.")
     return setup
 
 

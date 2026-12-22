@@ -43,6 +43,11 @@ def client_hello(f: dict, tls13: bool) -> dict:
         text += (
             f"\n\nSNI (server_name) says which host it wants, {f['sni']}, as one server may hold certificates for many."
         )
+    else:
+        text += (
+            "\n\nThere is no SNI (server_name) in it, so the server isn't told which host the client wants. One with "
+            "several certificates can only send its default. Here, that is shop.example's."
+        )
     if "alpn" in f:
         text += (
             f"\n\nALPN offers the application protocols it speaks, in its order of preference: {f['alpn']}. "
@@ -276,7 +281,9 @@ def certificate_checked(e: dict) -> dict:
             f"The {checker} accepts {e['subject']} ({place}): signed by the next one, or trusted itself, and valid now."
         )
         if e["depth"] == 0 and checker == "client":
-            text += " It is also for the host the client asked for."
+            if not e.get("expected"):
+                return about(f"{text} Whether it names the right host, nobody has checked.", (5280, "6.1.3"))
+            text += f" It also names {e['expected']}, the host the client wants."
             return about(text, (5280, "6.1.3"), (9525, "6"))
         return about(text, (5280, "6.1.3"))
     reasons, sections = [], [(5280, "6.1.3")]
@@ -287,7 +294,7 @@ def certificate_checked(e: dict) -> dict:
         reasons.append("its validity period hasn't begun")
         sections.append((5280, "4.1.2.5"))
     if flags & 0x04:
-        reasons.append("it isn't for the host the client asked for")
+        reasons.append(f"it doesn't name {e.get('expected') or 'the host'}, which the client wants")
         sections.append((9525, "6"))
     if flags & 0x08:
         reasons.append(
@@ -319,6 +326,20 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False) -> dict | None:
             f"{e['problems'].strip()} Otherwise, whoever has a certificate of one kind could pose as the other.",
             (5280, "4.2.1.12"),
         )
+    if kind == "cert.unchecked" and e["skipped"] == "name":
+        return about(
+            f"The client doesn't check which host the certificate names: {e['names']}. A CA it trusts issued the certificate, but to "
+            "whom? Whoever has one for any host at all, even their own, could pose as this one. A TLS library can't "
+            "guess the name: the program must tell it which to expect.",
+            (9525, "6"),
+        )
+    if kind == "cert.unchecked":
+        return about(
+            "The client takes the certificate without checking it: neither who issued it, nor when it is valid, nor which "
+            "host it names. The connection is still encrypted, and the server holds the certificate's key, but anyone can "
+            "make a certificate. An attacker on the path could show their own, and read and change everything.",
+            (5280, "6.1"), (9525, "6"),
+        )  # fmt: skip
     if kind == "tls.sni":
         text = (
             f"The client asked for {e['asked']}, and the server has a certificate for it: that is the one it will send."

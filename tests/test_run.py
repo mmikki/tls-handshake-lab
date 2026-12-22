@@ -231,6 +231,80 @@ def test_whose_order_decides_the_cipher():
     )
 
 
+def client_checks(timeline):
+    return [(e["subject"], e["flags"]) for e in find(timeline, "cert.checked", "client")]
+
+
+@each_version
+def test_without_sni_the_server_sends_its_default_certificate(tls):
+    _, timeline = run("none", tls=tls)
+    hello = next(m["fields"] for m in messages(timeline, "server") if m["message"] == "ClientHello")
+    assert "sni" not in hello and not find(timeline, "tls.sni", "server")
+    assert client_checks(timeline)[-1] == ("CN=shop.example", 0x04)
+    assert find(timeline, "cert.checked", "client")[-1]["expected"] == "api.example"
+    assert names(timeline, "client")[-1] == "Alert bad_certificate"
+    assert not find(timeline, "tls.connected", "client")
+
+
+@each_version
+def test_without_sni_a_certificate_for_every_host_still_fits(tls):
+    _, timeline = run("none", tls=tls, names="both")
+    assert client_checks(timeline)[-1][1] == 0 and find(timeline, "app.answer", "client")
+    assert not find(timeline, "cert.unchecked", "client")
+
+
+def test_a_retry_says_no_more_than_the_first_hello():
+    """The name to check is set after the hellos, so a second one can't leak it."""
+    _, timeline = run("none", server_groups="secp256r1", names="both")
+    hellos = [m for m in messages(timeline, "client") if m["message"] == "ClientHello"]
+    assert len(hellos) == 2 and not any(b"api.example" in m["bytes"] for m in hellos)
+    assert find(timeline, "tls.connected", "client")
+
+
+@each_version
+@pytest.mark.parametrize("checks, broken, skipped", [
+    ("no-name", "wrong-name", "name"),
+    ("nothing", "wrong-name", "everything"), ("nothing", "untrusted-root", "everything"),
+    ("nothing", "expired", "everything"), ("nothing", "bad-signature", "everything"),
+])  # fmt: skip
+def test_a_client_that_does_not_check_is_fooled(tls, checks, broken, skipped):
+    _, timeline = run(tls=tls, checks=checks, broken=broken)
+    assert find(timeline, "app.answer", "client") and find(timeline, "lab.done", "client")
+    assert [e["skipped"] for e in find(timeline, "cert.unchecked", "client")] == [skipped]
+    assert bool(client_checks(timeline)) == (checks == "no-name")
+    hello = next(m["fields"] for m in messages(timeline, "client") if m["message"] == "ClientHello")
+    assert hello["sni"] == "api.example"  # it says which host it wants all the same
+
+
+@each_version
+@pytest.mark.parametrize("broken, flag", [("expired", 0x01), ("untrusted-root", 0x08), ("bad-signature", 0x08)])
+def test_leaving_out_the_name_leaves_the_other_checks(tls, broken, flag):
+    _, timeline = run(tls=tls, checks="no-name", broken=broken)
+    assert flag in [flags for _, flags in client_checks(timeline)]
+    assert not find(timeline, "tls.connected", "client") and not find(timeline, "cert.unchecked", "client")
+
+
+@each_version
+@pytest.mark.parametrize("trusts, broken, checked", [
+    ("both", "", [ROOT, MIDDLE, LEAF]),
+    ("intermediate", "", [MIDDLE, LEAF]),
+    ("intermediate", "missing-intermediate", [MIDDLE, LEAF]),  # the client has the one that the server forgot
+])  # fmt: skip
+def test_the_client_trusts_what_it_is_told_to(tls, trusts, broken, checked):
+    _, timeline = run(tls=tls, trusts=trusts, broken=broken)
+    assert client_checks(timeline) == [(name, 0) for name in checked]
+    assert find(timeline, "app.answer", "client")
+
+
+@pytest.mark.parametrize("wrong", [
+    {"trusts": "intermediate", "intermediates": "0"}, {"trusts": "both", "broken": "untrusted-root"},
+    {"trusts": "intermediate", "broken": "untrusted-root"},
+], ids=str)  # fmt: skip
+def test_trust_that_contradicts_the_rest_is_refused(wrong):
+    with pytest.raises(ValueError, match="trust"):
+        run(**wrong)
+
+
 DEVICE, DEVICES_ROOT = "CN=device-1", "CN=Lab Devices Root"
 
 
@@ -295,3 +369,17 @@ def test_a_server_that_demands_a_certificate_refuses_the_rest(tls, own, flags, a
     assert bool(find(timeline, "tls.connected", "client")) == (tls == "1.3")
     last = names(timeline, "client", "received")[-1]
     assert last == ("unreadable record" if tls == "1.3" else alert or "ServerHelloDone")
+
+
+@each_version
+@pytest.mark.parametrize("server_trusts, own, known", [
+    ("both", "good", True), ("both", "untrusted", True), ("another", "untrusted", True), ("another", "good", False),
+])  # fmt: skip
+def test_the_server_knows_only_the_clients_of_the_cas_it_trusts(tls, server_trusts, own, known):
+    _, timeline = run(tls=tls, client_auth="required", client_cert=own, server_trusts=server_trusts)
+    assert ("CN=device-1" in "".join(e["text"] for e in find(timeline, "app.answer", "client"))) == known
+    assert bool(find(timeline, "tls.connected", "server")) == known
+    if tls == "1.2":
+        asked = next(m["fields"] for m in messages(timeline, "client") if m["message"] == "CertificateRequest")
+        both = "Lab Devices Root, Another Devices Root"
+        assert asked["authorities"] == (both if server_trusts == "both" else "Another Devices Root")

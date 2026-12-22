@@ -4,7 +4,8 @@
 #   scripts/check.sh            all steps, at the same time
 #   scripts/check.sh lint       only this
 #   lint      ruff, for style and format
-#   tests     builds the image, and runs every test on it
+#   tests     builds the image, and runs every test on it, one per processor
+#             at a time
 #   upstream  Mbed TLS with the lab's patches but without its events is, byte
 #             for byte, Mbed TLS without the patches (TLS-10)
 # Each step's output is in build/check-<step>.log.
@@ -18,7 +19,7 @@ step_lint() {
 
 step_tests() {
     scripts/setup.sh &&
-        PYTHONPATH=$tools PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q
+        PYTHONPATH=$tools PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -n auto
 }
 
 # The checksums of the libraries and headers of one build.

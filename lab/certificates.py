@@ -34,10 +34,21 @@ BROKEN = {
 }
 
 CLIENT = {
-    "good": "one from the CA that the server trusts",
+    "good": "one from Lab Devices Root",
     "expired": "one that has expired",
-    "untrusted": "one from another CA",
+    "untrusted": "one from Another Devices Root",
     "wrong-usage": "one that is for servers only",
+}
+# Whom each side trusts: the client for servers, and the server for clients.
+TRUSTS = {
+    "": "Lab Root",
+    "both": "Lab Root and Another Root",
+    "intermediate": "Lab Intermediate only, not the root above it",
+}
+SERVER_TRUSTS = {
+    "": "Lab Devices Root",
+    "both": "Lab Devices Root and Another Devices Root",
+    "another": "Another Devices Root only",
 }
 
 
@@ -49,6 +60,8 @@ class Certificates:
     names: str = "own"
     broken: str | None = None
     client: str | None = None  # one of CLIENT
+    trusts: str = ""
+    server_trusts: str = ""
 
 
 def new_key(kind: str):
@@ -94,22 +107,29 @@ def write_pair(directory: Path, name: str, certificates: bytes, private: bytes) 
     path.chmod(0o644)  # the container's own user reads it; it is thrown away
 
 
+def root(name: str, kind: str) -> tuple:
+    """A root certificate, and the key that signs with it."""
+    key = new_key(kind)
+    return certificate(name, key, None, key), key
+
+
+def write_trusted(path: Path, certificates: list[x509.Certificate]) -> None:
+    path.write_bytes(b"".join(c.public_bytes(serialization.Encoding.PEM) for c in certificates))
+
+
 def make_client_certificate(directory: Path, wanted: Certificates) -> None:
-    """Writes devices.crt, the CA whose clients the server trusts, and the
+    """Writes devices.crt, the CAs whose clients the server trusts, and the
     client's own certificate if it has one."""
-    pem = serialization.Encoding.PEM
-    signer = new_key(wanted.ca_key)
-    issuer = certificate("Lab Devices Root", signer, None, signer)
-    (directory / "devices.crt").write_bytes(issuer.public_bytes(pem))
+    lab, another = root("Lab Devices Root", wanted.ca_key), root("Another Devices Root", wanted.ca_key)
+    trusted = {"": [lab], "both": [lab, another], "another": [another]}[wanted.server_trusts]
+    write_trusted(directory / "devices.crt", [issuer for issuer, _ in trusted])
     if wanted.client is None:
         return
-    if wanted.client == "untrusted":
-        signer = new_key(wanted.ca_key)
-        issuer = certificate("Another Devices Root", signer, None, signer)
+    issuer, signer = another if wanted.client == "untrusted" else lab
     key = new_key("p256")
     usage = ExtendedKeyUsageOID.SERVER_AUTH if wanted.client == "wrong-usage" else ExtendedKeyUsageOID.CLIENT_AUTH
     own = certificate("device-1", key, issuer, signer, usage=usage, broken=wanted.client)
-    write_pair(directory, "device", own.public_bytes(pem), pem_key(key))
+    write_pair(directory, "device", own.public_bytes(serialization.Encoding.PEM), pem_key(key))
 
 
 def make_certificates(directory: Path, wanted: Certificates) -> None:
@@ -117,17 +137,16 @@ def make_certificates(directory: Path, wanted: Certificates) -> None:
     its key, which the server holds."""
     pem = serialization.Encoding.PEM
 
-    signer = new_key(wanted.ca_key)
-    issuer = trusted = certificate("Lab Root", signer, None, signer)
-    if wanted.broken == "untrusted-root":
-        other = new_key(wanted.ca_key)
-        trusted = certificate("Another Root", other, None, other)
-    (directory / "ca.crt").write_bytes(trusted.public_bytes(pem))
+    issuer, signer = root("Lab Root", wanted.ca_key)
+    trusted = [] if wanted.broken == "untrusted-root" else [issuer]
+    if wanted.broken == "untrusted-root" or wanted.trusts == "both":
+        trusted.append(root("Another Root", wanted.ca_key)[0])
     chain: list[x509.Certificate] = []  # the intermediates, the nearest to the server's own first
     for name in INTERMEDIATES[wanted.intermediates]:
         key = new_key(wanted.ca_key)
         issuer = certificate(name, key, issuer, signer)
         signer, chain = key, [issuer, *chain]
+    write_trusted(directory / "ca.crt", chain[:1] if wanted.trusts == "intermediate" else trusted)
     if wanted.broken == "bad-signature":
         signer = new_key(wanted.ca_key)
     if wanted.broken == "missing-intermediate":

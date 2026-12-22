@@ -121,8 +121,8 @@ def test_a_form_of_no_or_too_much_length_is_refused(lab, no_runs, length):
 
 @pytest.mark.parametrize(
     "path",
-    ["/runs/../README.md", "/runs/..%2f..%2fREADME.md/handshake.html", "/runs/20260101-000000-0000", "/README.md",
-     "/runs/20260101-000000-0000/certs/ca.crt", "/runs/", "//evil.example/"],
+    ["/runs/../README.md", "/runs/..%2f..%2fREADME.md/handshake.html", "/runs/20260101-000000-00000000", "/README.md",
+     "/runs/20260101-000000-00000000/certs/ca.crt", "/runs/", "//evil.example/"],
 )  # fmt: skip
 def test_nothing_but_diagrams_is_served(lab, path):
     assert ask(lab, "GET", path)[0].status == 404

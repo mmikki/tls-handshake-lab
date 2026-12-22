@@ -100,6 +100,13 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   server takes the first of the client's that it has, and in 1.2 the first of
   its own, unless it is told otherwise.
 
+- **One name serves for both the SNI and the check.** `mbedtls_ssl_set_hostname`
+  sets the host that the client asks for and the one that the certificate must
+  name, so a client can't leave out one of them only. That is a safe default.
+  To show each without the other, the lab's client changes the name after its
+  hellos and before the certificate comes (`lab_expect` in `src/lab.h`). The
+  check itself is still Mbed TLS's.
+
 These are in Mbed TLS 4.1.2, found on 2026-12-22. None has been reported
 upstream. The tests expect them, so an update that fixes one will show.
 
