@@ -157,7 +157,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | planned |
 | QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | planned |
 
-## 7. Decisions and open questions
+## 7. Decisions
 
 **Decided** (owner, 2026-12-22):
 - **The name:** tls-handshake-lab.
@@ -166,13 +166,32 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 - **The process:** the same rules as the owner's other projects
   (dev-process): pull requests from the agent's account, approved by the
   owner.
+- **How Mbed TLS is carried:** patches on a pinned upstream release, as
+  TLS-1 says, not a fork.
+- **The web application:** a small Python server with plain HTML, like
+  tiny-test-harness's reports; no front-end framework.
+- **tiny-test-harness:** used as a dependency if it fits as it is
+  (VIS-7). Section 8 says where it does, and the one place it doesn't.
 
-**Open, for the owner:**
-1. **How Mbed TLS is carried:** patches on a pinned release (TLS-1,
-   proposed), or a fork on GitHub with a branch. Patches keep the change
-   small and reviewable. A fork is easier to browse.
-2. **The web application's stack:** a small Python server with plain
-   HTML, like tiny-test-harness's reports, is proposed. A larger
-   front-end framework isn't needed for forms and one report.
-3. **Its relation to tiny-test-harness:** reuse its journal and sequence
-   diagram as a dependency (VIS-7), or copy the ideas only.
+## 8. tiny-test-harness as it is (0.13.0)
+
+Checked on 2026-12-22, against what the lab needs:
+
+| The lab needs | tiny-test-harness 0.13.0 | Fits as it is |
+|---|---|---|
+| Starting the client and the server, and recording what each prints | `DutProcess`, one per program, with its stdout and its exit | yes |
+| Their structured events as records | The log contract: each JSON line is a `log.event` record, with its fields | yes |
+| One timeline of both, kept after the run | The journal (SQLite), with each run's records in order | yes |
+| The lessons as tests (QUA-3), with checks on the events | The pytest plugin, `wait_for_log` and `expect_sequence` | yes |
+| A self-contained HTML report | The sequence diagram's page, with its fields, bytes and filters | yes |
+| **Each TLS message as an arrow from one program to the other** | The diagram draws a `log.event` as a note on its own program's lane, never as an arrow. Its arrows come from records it knows, such as an MQTT packet or an HTTP request, between the device and a channel of the harness. Two programs talking to each other aren't drawn | **no** |
+| RFC links and explanations on a step | Not there; the diagram shows a record's fields and body | no, the lab's own |
+
+**What's missing is one addition to tiny-test-harness,** and it isn't
+only the lab's: a structured log event that says it is a message sent to
+or received from a named peer, drawn as an arrow between the two. A
+device talking to a gateway, or two devices, would use it too. It would
+be proposed to tiny-test-harness first, as VIS-7 says. With it, the lab
+uses the harness as a dependency, and adds only its explanations and RFC
+links on top of the report. Without it, the lab would draw its own
+diagram from the same journal.
