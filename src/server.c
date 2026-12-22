@@ -1,5 +1,5 @@
 /* The lab's server: one connection, one hello, then it ends (RUN-3).
- *   lab-server PORT ALPN[,ALPN] NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3 ALPN[,ALPN] NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. */
 #include "lab.h"
@@ -44,13 +44,13 @@ static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name
 
 int main(int argc, char **argv)
 {
-    if (argc < 6 || (argc - 3) % 3 != 0 || (argc - 3) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT ALPN[,ALPN] NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 7 || (argc - 4) % 3 != 0 || (argc - 4) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
     const char *alpn[LAB_MAX_ALPN + 1];
-    lab_split(argv[2], alpn);
+    lab_split(argv[3], alpn);
 
     mbedtls_net_context listener, conn;
     mbedtls_ssl_config conf;
@@ -67,7 +67,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 3; i < argc; i += 3) {
+    for (int i = 4; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -78,7 +78,9 @@ int main(int argc, char **argv)
         }
     }
     chosen = hosts[0].name;
-    mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_3);
+    if (lab_set_version(&conf, argv[2]) != 0) {
+        return 2;
+    }
     mbedtls_ssl_conf_sni(&conf, on_sni, NULL);
     if ((ret = mbedtls_ssl_conf_own_cert(&conf, &hosts[0].crt, &hosts[0].key)) != 0 ||
         (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0)) {
@@ -99,7 +101,9 @@ int main(int argc, char **argv)
     }
     mbedtls_ssl_set_bio(&ssl, &conn, mbedtls_net_send, mbedtls_net_recv, NULL);
     if ((ret = lab_handshake(&ssl)) != 0) {
-        return lab_fail("handshake", ret);
+        lab_fail("handshake", ret);
+        lab_close(&conn);
+        return 1;
     }
 
     unsigned char request[256];
@@ -122,6 +126,7 @@ int main(int argc, char **argv)
     }
     lab_event("app.answer", "text", answer, NULL);
     mbedtls_ssl_close_notify(&ssl);
+    lab_close(&conn);
     lab_event("lab.done", NULL);
     return 0;
 }

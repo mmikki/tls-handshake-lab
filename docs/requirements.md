@@ -79,7 +79,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 |---|---|---|---|
 | CFG-1 | M | The learner sets up a scenario in a web application, in the browser, without editing files. Each choice shows a short explanation of what it does in TLS. | planned |
 | CFG-2 | M | **Certificates:** a root CA, optionally intermediates, a server certificate and optionally a client certificate. For each: the key type and size (ECDSA P-256 and P-384, RSA 2048 and 3072), the subject, the subject alternative names, the validity period, and the key usages and extended key usages. | planned |
-| CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | planned |
+| CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | partial: each is a choice on the command line; the client's check of a wrong usage can't be shown yet |
 | CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | planned |
 | CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | planned |
 | CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | planned |
@@ -91,7 +91,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| RUN-1 | M | A run starts a server and a client, each in its own Podman container, on a network of their own with no route outside. The server is a small C program, and so is the client, both on the instrumented Mbed TLS. | partial: both run, on Mbed TLS without patches |
+| RUN-1 | M | A run starts a server and a client, each in its own Podman container, on a network of their own with no route outside. The server is a small C program, and so is the client, both on the instrumented Mbed TLS. | partial: both run, on the patched Mbed TLS, with no route outside |
 | RUN-2 | M | **The hello world exchange:** after the handshake, the client sends a request and the server answers it, in the application protocol that ALPN chose: for example `hello/1` answers a line of text and `hello/2` a JSON object. With no ALPN, the server falls back to one of them, or refuses as the scenario says. The answer names the virtual host that SNI chose. So the learner sees what the two extensions are for, not only that they were sent. | partial: SNI and ALPN are done; no ALPN at all is not tested |
 | RUN-3 | M | A run ends by itself, successfully or with the failure recorded (an alert, a verification error, a timeout), and the containers are removed. Nothing from a run affects the next one. | partial: alerts are recorded and tested; a timeout is not |
 | RUN-4 | M | A run can be started from the command line with a scenario file, without the web application, and gives the same records and report. | planned |
@@ -102,16 +102,16 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| TLS-1 | M | Mbed TLS is pinned to an upstream release. The project's changes to it are a series of patches, applied at build time, each small and explained. Moving to a newer release means rebasing the patches, with the tests run again. | partial: pinned; no patches yet |
-| TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | partial: [done for TLS 1.3](what-mbedtls-shows.md), not for 1.2 |
-| TLS-3 | M | **Handshake states:** every step of the handshake state machine, for TLS 1.3 and TLS 1.2, on both sides, is an event with the state left and the state entered. | partial: TLS 1.3 |
-| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | partial: TLS 1.3, the bytes; fields not decoded |
+| TLS-1 | M | Mbed TLS is pinned to an upstream release. The project's changes to it are a series of patches, applied at build time, each small and explained. Moving to a newer release means rebasing the patches, with the tests run again. | done: pinned, with one patch |
+| TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | partial: [done for TLS 1.3 and 1.2](what-mbedtls-shows.md), not for mutual TLS or resumption |
+| TLS-3 | M | **Handshake states:** every step of the handshake state machine, for TLS 1.3 and TLS 1.2, on both sides, is an event with the state left and the state entered. | partial: as state numbers, without names |
+| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | partial: the bytes; fields not decoded |
 | TLS-5 | M | **Decisions:** where a side chooses, the event says what it chose and from what: the version, the cipher suite, the group, the certificate (by SNI), the ALPN protocol, and the signature algorithm. | planned |
-| TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | planned |
+| TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | partial: the chain, each issuer tried, and the result |
 | TLS-7 | M | **Alerts:** every alert sent or received is an event, with its level, its description, and the check or step that caused it. | planned |
 | TLS-8 | S | **The key schedule:** each secret derived (for TLS 1.3, the early, handshake and master secrets and the traffic secrets), with the label used. The values are recorded, as the keys are throwaway (SEC-2). | planned |
 | TLS-9 | S | **Records:** each TLS record sent or received, with its content type, length, and whether it was encrypted and with which keys. | planned |
-| TLS-10 | M | The events are written in one structured, machine-readable format, documented with each event's fields. The instrumented library can be built without them, and that build behaves exactly like upstream. | planned |
+| TLS-10 | M | The events are written in one structured, machine-readable format, documented with each event's fields. The instrumented library can be built without them, and that build behaves exactly like upstream. | partial: JSON lines, and a build without the patch's events; the format is not documented |
 | TLS-11 | C | Patches that would help Mbed TLS's own users, such as clearer verification reasons, are offered upstream once they work here. | planned |
 
 ### 4.4 The report

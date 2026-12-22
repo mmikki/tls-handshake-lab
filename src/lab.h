@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
 
 #define LAB_MAX_ALPN 8
@@ -21,9 +22,17 @@ void lab_observe_ssl(mbedtls_ssl_context *ssl);
 /* Runs the handshake a step at a time, with an event for each state. */
 int lab_handshake(mbedtls_ssl_context *ssl);
 
+/* "1.2" or "1.3": the only version this side takes. */
+int lab_set_version(mbedtls_ssl_config *conf, const char *version);
+
 /* "a,b" to a NULL-terminated list, which points into text. */
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1]);
 
 int lab_fail(const char *what, int ret);
+
+/* Stops sending, and reads until the other side has stopped too, or for a
+ * second. Closing at once would reset the connection while the other side
+ * still sends, and it could lose the alert that says why. */
+void lab_close(mbedtls_net_context *conn);
 
 #endif

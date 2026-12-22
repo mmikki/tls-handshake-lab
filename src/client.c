@@ -1,5 +1,5 @@
 /* The lab's client: one connection, one hello, then it ends (RUN-3).
- *   lab-client HOST PORT CA SNI ALPN[,ALPN]
+ *   lab-client HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN]
  * The SNI is also the name the server's certificate must have. */
 #include "lab.h"
 
@@ -13,13 +13,13 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 6) {
-        fprintf(stderr, "usage: %s HOST PORT CA SNI ALPN[,ALPN]\n", argv[0]);
+    if (argc != 7) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN]\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
     const char *alpn[LAB_MAX_ALPN + 1];
-    lab_split(argv[5], alpn);
+    lab_split(argv[6], alpn);
 
     mbedtls_net_context conn;
     mbedtls_ssl_config conf;
@@ -32,7 +32,7 @@ int main(int argc, char **argv)
     if (psa_crypto_init() != PSA_SUCCESS) {
         return lab_fail("psa_crypto_init", 0);
     }
-    int ret = mbedtls_x509_crt_parse_file(&ca, argv[3]);
+    int ret = mbedtls_x509_crt_parse_file(&ca, argv[4]);
     if (ret != 0) {
         return lab_fail("ca", ret);
     }
@@ -41,13 +41,16 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
+    if (lab_set_version(&conf, argv[3]) != 0) {
+        return 2;
+    }
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&conf, &ca, NULL);
     if (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0) {
         return lab_fail("alpn", ret);
     }
     lab_observe_conf(&conf, 4);
-    if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0 || (ret = mbedtls_ssl_set_hostname(&ssl, argv[4])) != 0) {
+    if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0 || (ret = mbedtls_ssl_set_hostname(&ssl, argv[5])) != 0) {
         return lab_fail("setup", ret);
     }
     lab_observe_ssl(&ssl);
@@ -56,7 +59,9 @@ int main(int argc, char **argv)
     }
     mbedtls_ssl_set_bio(&ssl, &conn, mbedtls_net_send, mbedtls_net_recv, NULL);
     if ((ret = lab_handshake(&ssl)) != 0) {
-        return lab_fail("handshake", ret);
+        lab_fail("handshake", ret);
+        lab_close(&conn);
+        return 1;
     }
 
     static const char request[] = "hello?";
@@ -75,6 +80,7 @@ int main(int argc, char **argv)
     answer[ret] = '\0';
     lab_event("app.answer", "text", (const char *)answer, NULL);
     mbedtls_ssl_close_notify(&ssl);
+    lab_close(&conn);
     lab_event("lab.done", NULL);
     return 0;
 }

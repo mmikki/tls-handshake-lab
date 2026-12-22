@@ -4,21 +4,27 @@
 # (SEC-2).
 FROM docker.io/library/debian:trixie-slim AS mbedtls
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        bzip2 ca-certificates cmake curl gcc libc6-dev ninja-build python3 \
+        bzip2 ca-certificates cmake curl gcc libc6-dev ninja-build patch python3 \
     && rm -rf /var/lib/apt/lists/*
 ARG MBEDTLS=4.1.2
 ARG MBEDTLS_SHA256=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126
 RUN curl -fsSLo /tmp/m.tar.bz2 "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBEDTLS/mbedtls-$MBEDTLS.tar.bz2" \
     && echo "$MBEDTLS_SHA256  /tmp/m.tar.bz2" | sha256sum -c - \
     && mkdir /mbedtls && tar -xjf /tmp/m.tar.bz2 -C /mbedtls --strip-components=1 && rm /tmp/m.tar.bz2
-RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/mbedtls \
+# The lab's patches, exactly as they were made: --fuzz=0 refuses a patch that
+# only nearly fits. Built with LAB_EVENTS empty, they compile to nothing
+# (TLS-10).
+ARG LAB_EVENTS=-DMBEDTLS_LAB_EVENTS
+COPY patches /patches
+RUN for p in /patches/*.patch; do patch -d /mbedtls -p1 --fuzz=0 < "$p" || exit 1; done
+RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=$LAB_EVENTS" -DCMAKE_INSTALL_PREFIX=/opt/mbedtls \
         -DENABLE_TESTING=Off -DENABLE_PROGRAMS=Off \
     && cmake --build /build && cmake --install /build
 
 FROM mbedtls AS programs
 COPY src /src
 RUN mkdir /out && for p in client server; do \
-        gcc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O1 -I/opt/mbedtls/include \
+        gcc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O1 $LAB_EVENTS -I/opt/mbedtls/include \
             -o "/out/lab-$p" "/src/$p.c" /src/lab.c -L/opt/mbedtls/lib -lmbedtls -lmbedx509 -ltfpsacrypto || exit 1; \
     done
 

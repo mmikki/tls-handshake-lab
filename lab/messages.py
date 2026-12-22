@@ -52,8 +52,19 @@ def messages(events: list[dict], program: str) -> list[dict]:
     """What `program` sent and received, in its own order."""
     found: list[dict] = []
     writing, reading = DATA, DATA  # the content type of the encrypted record being written or read
+    encrypting = False
+    unread: tuple | None = None  # a record being decrypted; it stays here if that fails
+    clear: tuple | None = None  # a record as it came, until it's known whether it is encrypted
 
     def add(t: float, way: str, content: int, data: bytes, encrypted: bool) -> None:
+        if content == HANDSHAKE:  # a record may hold several messages
+            size = 4 + int.from_bytes(data[1:4], "big")
+            if len(data) < size:
+                raise ValueError(f"{program}: a handshake message split over records isn't read yet")
+            if len(data) > size:
+                add(t, way, content, data[:size], encrypted)
+                add(t, way, content, data[size:], encrypted)
+                return
         name = CONTENT.get(content, f"content type {content}")
         if content == HANDSHAKE:
             name = MESSAGES.get(data[0], f"handshake type {data[0]}")
@@ -69,15 +80,31 @@ def messages(events: list[dict], program: str) -> list[dict]:
                 writing = ALERT
             elif text == "=> write":
                 writing = DATA
+            elif text == "=> decrypt buf" and clear is not None:
+                reading, unread, clear = clear[2], clear, None  # TLS 1.2 shows an encrypted record's type; 1.3 hides it
+            elif text == "<= read record" and clear is not None:
+                add(*clear, False)
+                clear = None
             elif text.startswith("record type after decrypt"):
                 reading = int(text.rpartition(" ")[2])
         elif text == "before encrypt: output payload":
             add(t, "sent", writing, data, True)
+            encrypting = True
         elif text == "input payload after decrypt":
             add(t, "received", reading, data, True)
-            reading = DATA
-        elif text == "output record sent to network" and data[0] != DATA:
-            add(t, "sent", data[0], data[5:], False)
-        elif text == "input record from network" and data[0] != DATA:
-            add(t, "received", data[0], data[5:], False)
+            reading, unread = DATA, None
+        elif text == "output record sent to network":
+            if not encrypting:
+                add(t, "sent", data[0], data[5:], False)
+            encrypting = False
+        elif text == "input record from network":
+            if clear is not None:
+                add(*clear, False)
+            clear = (t, "received", data[0], data[5:])
+    if clear is not None:
+        add(*clear, False)
+    if unread is not None:
+        t, way, _, data = unread
+        found.append({"t": t, "program": program, "way": way, "message": "unreadable record", "encrypted": True,
+                      "bytes": data})  # fmt: skip
     return found

@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 
 #include <mbedtls/debug.h>
@@ -93,6 +94,25 @@ static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flag
     return 0;
 }
 
+#if defined(MBEDTLS_LAB_EVENTS)
+/* From patches/0001: no header has it, as it isn't Mbed TLS's. */
+extern void (*mbedtls_lab_issuer_cb)(const mbedtls_x509_crt *child, const mbedtls_x509_crt *candidate, int trusted,
+                                     const char *result);
+
+static void on_issuer(const mbedtls_x509_crt *child, const mbedtls_x509_crt *candidate, int trusted,
+                      const char *result)
+{
+    char subject[256] = "", issuer[256] = "", tried[256] = "";
+    mbedtls_x509_dn_gets(subject, sizeof subject, &child->subject);
+    mbedtls_x509_dn_gets(issuer, sizeof issuer, &child->issuer);
+    if (candidate != NULL) {
+        mbedtls_x509_dn_gets(tried, sizeof tried, &candidate->subject);
+    }
+    lab_event("cert.issuer", "subject", subject, "issuer", issuer, "candidate", tried, "from",
+              candidate == NULL ? "" : trusted ? "trusted" : "sent", "result", result, NULL);
+}
+#endif
+
 static const char *secret_name(mbedtls_ssl_key_export_type type)
 {
     /* The names Wireshark reads (SSLKEYLOGFILE), for RUN-5. */
@@ -137,6 +157,9 @@ void lab_observe_conf(mbedtls_ssl_config *conf, int debug_level)
     mbedtls_debug_set_threshold(debug_level);
     mbedtls_ssl_conf_dbg(conf, on_debug, NULL);
     mbedtls_ssl_conf_verify(conf, on_verify, NULL);
+#if defined(MBEDTLS_LAB_EVENTS)
+    mbedtls_lab_issuer_cb = on_issuer;
+#endif
 }
 
 void lab_observe_ssl(mbedtls_ssl_context *ssl)
@@ -165,6 +188,22 @@ int lab_handshake(mbedtls_ssl_context *ssl)
     return 0;
 }
 
+int lab_set_version(mbedtls_ssl_config *conf, const char *version)
+{
+    mbedtls_ssl_protocol_version v;
+    if (strcmp(version, "1.3") == 0) {
+        v = MBEDTLS_SSL_VERSION_TLS1_3;
+    } else if (strcmp(version, "1.2") == 0) {
+        v = MBEDTLS_SSL_VERSION_TLS1_2;
+    } else {
+        fprintf(stderr, "the TLS version is 1.2 or 1.3\n");
+        return -1;
+    }
+    mbedtls_ssl_conf_min_tls_version(conf, v);
+    mbedtls_ssl_conf_max_tls_version(conf, v);
+    return 0;
+}
+
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1])
 {
     size_t n = 0;
@@ -182,4 +221,13 @@ int lab_fail(const char *what, int ret)
     snprintf(code, sizeof code, "-0x%04X", (unsigned)-ret);
     lab_event("lab.failed", "what", what, "code", code, "error", text, NULL);
     return 1;
+}
+
+void lab_close(mbedtls_net_context *conn)
+{
+    unsigned char rest[512];
+    shutdown(conn->fd, SHUT_WR);
+    while (mbedtls_net_recv_timeout(conn, rest, sizeof rest, 1000) > 0) {
+    }
+    mbedtls_net_free(conn);
 }
