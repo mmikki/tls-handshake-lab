@@ -1,0 +1,178 @@
+# Requirements
+
+Status: draft, for the owner's review. Nothing is accepted yet.
+
+## 1. Purpose
+
+TLS is hard to learn from its specifications alone: a handshake happens in
+milliseconds, inside a library, and what a learner can see from the
+outside is a packet capture of mostly encrypted bytes. This project lets a
+learner **set up a client and a server, run a real handshake between them,
+and see every step of it explained**: which message was sent and why, what
+each extension asked for and what the other side answered, how the
+certificate chain was checked, and how the keys were derived.
+
+Example: the learner gives the server two certificates, one for
+`shop.example` and one for `api.example`, and tells it to speak
+`hello/1` and `hello/2`. The client connects with SNI `api.example`
+and ALPN `hello/2`. The sequence diagram shows the ClientHello carrying
+both, the server choosing the `api.example` certificate because of the
+SNI and `hello/2` because of the ALPN, and the application data that
+follows answering in the `hello/2` protocol. The learner then changes
+the client's SNI to `other.example` and sees the handshake fail, with the
+alert and the check that caused it.
+
+The project's central assumption is that **a handshake recorded from
+inside the TLS library, as structured events, explains more than a
+capture from outside it**. Mbed TLS is small and readable enough to
+instrument, and its handshake is a state machine whose steps map onto the
+specification's.
+
+### In scope
+
+- TLS 1.3 and TLS 1.2, as Mbed TLS implements them, between one client and
+  one server that the project builds.
+- Certificates, chains and keys made by the project, to the learner's
+  choice, including broken ones.
+- SNI, ALPN, mutual TLS, session resumption and HelloRetryRequest.
+- A web application to set up and run scenarios, and the reports that
+  explain them.
+- Running everything locally in Podman containers.
+
+### Out of scope
+
+- Connecting to servers on the internet, or using real keys and
+  certificates.
+- DTLS, QUIC, and TLS versions before 1.2.
+- A TLS library of our own, or a second library to compare against
+  (could follow).
+- Performance or security testing of Mbed TLS itself.
+- Use in any product: the instrumented library logs secrets on purpose
+  (SEC-2).
+
+## 2. Terms
+
+| Term | Meaning |
+|---|---|
+| Scenario | A complete setup: the certificates and keys, the client's and the server's TLS settings, and what the client sends. Saved as one file. |
+| Run | One execution of a scenario: the containers started, the handshake and the hello world exchange, and the records they produced. |
+| Event | One structured record from the instrumented library or the programs: a state change, a message sent or received, a check, a derived key, an alert. |
+| Instrumented Mbed TLS | Mbed TLS, pinned to an upstream release, with this project's logging patches applied. |
+| Report | The HTML page that shows a run as a sequence diagram, with the events explained. |
+
+## 3. How to read this document
+
+Each requirement has an ID, a priority and a status.
+
+**Priority:** **M**ust, **S**hould, **C**ould.
+
+**Status:** **planned**, **partial**, **done**. Evidence is added as the
+requirements are met.
+
+IDs are permanent. If a requirement is dropped, its ID is not reused.
+
+## 4. Functional requirements
+
+### 4.1 Setting up a scenario (the web application)
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| CFG-1 | M | The learner sets up a scenario in a web application, in the browser, without editing files. Each choice shows a short explanation of what it does in TLS. | planned |
+| CFG-2 | M | **Certificates:** a root CA, optionally intermediates, a server certificate and optionally a client certificate. For each: the key type and size (ECDSA P-256 and P-384, RSA 2048 and 3072), the subject, the subject alternative names, the validity period, and the key usages and extended key usages. | planned |
+| CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | planned |
+| CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | planned |
+| CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | planned |
+| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | planned |
+| CFG-7 | M | A scenario is saved as one readable file (YAML or JSON) that can be shared, put in git, and run without the web application (RUN-4). | planned |
+| CFG-8 | S | The web application warns about a setup that can't work before running it, such as no cipher suite in common, but still lets the learner run it to see the failure. | planned |
+| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | planned |
+
+### 4.2 Running it (the containers)
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| RUN-1 | M | A run starts a server and a client, each in its own Podman container, on a network of their own with no route outside. The server is a small C program, and so is the client, both on the instrumented Mbed TLS. | planned |
+| RUN-2 | M | **The hello world exchange:** after the handshake, the client sends a request and the server answers it, in the application protocol that ALPN chose: for example `hello/1` answers a line of text and `hello/2` a JSON object. With no ALPN, the server falls back to one of them, or refuses as the scenario says. The answer names the virtual host that SNI chose. So the learner sees what the two extensions are for, not only that they were sent. | planned |
+| RUN-3 | M | A run ends by itself, successfully or with the failure recorded (an alert, a verification error, a timeout), and the containers are removed. Nothing from a run affects the next one. | planned |
+| RUN-4 | M | A run can be started from the command line with a scenario file, without the web application, and gives the same records and report. | planned |
+| RUN-5 | S | A run also saves a packet capture (pcap) and the session's keys in the `SSLKEYLOGFILE` format, so the same run can be opened in Wireshark and decrypted. | planned |
+| RUN-6 | S | The certificates and keys are made fresh for each run, by a tool in the containers (Mbed TLS's own programs, or Python's `cryptography`), and are written to the run's records. | planned |
+
+### 4.3 The instrumented Mbed TLS
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| TLS-1 | M | Mbed TLS is pinned to an upstream release. The project's changes to it are a series of patches, applied at build time, each small and explained. Moving to a newer release means rebasing the patches, with the tests run again. | planned |
+| TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | planned |
+| TLS-3 | M | **Handshake states:** every step of the handshake state machine, for TLS 1.3 and TLS 1.2, on both sides, is an event with the state left and the state entered. | planned |
+| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | planned |
+| TLS-5 | M | **Decisions:** where a side chooses, the event says what it chose and from what: the version, the cipher suite, the group, the certificate (by SNI), the ALPN protocol, and the signature algorithm. | planned |
+| TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | planned |
+| TLS-7 | M | **Alerts:** every alert sent or received is an event, with its level, its description, and the check or step that caused it. | planned |
+| TLS-8 | S | **The key schedule:** each secret derived (for TLS 1.3, the early, handshake and master secrets and the traffic secrets), with the label used. The values are recorded, as the keys are throwaway (SEC-2). | planned |
+| TLS-9 | S | **Records:** each TLS record sent or received, with its content type, length, and whether it was encrypted and with which keys. | planned |
+| TLS-10 | M | The events are written in one structured, machine-readable format, documented with each event's fields. The instrumented library can be built without them, and that build behaves exactly like upstream. | planned |
+| TLS-11 | C | Patches that would help Mbed TLS's own users, such as clearer verification reasons, are offered upstream once they work here. | planned |
+
+### 4.4 The report
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| VIS-1 | M | A run's report is a sequence diagram between the client and the server, like tiny-test-harness's: each handshake message is an arrow, and each state change, decision, check and derived key is a note on its side. | planned |
+| VIS-2 | M | Each step opens to show its decoded fields and its bytes, and a short explanation of what it does, with a link to the RFC section (RFC 8446 for TLS 1.3, RFC 5246 for 1.2, RFC 6066 for SNI, RFC 7301 for ALPN, RFC 5280 for certificates). | planned |
+| VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | planned |
+| VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | planned |
+| VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | planned |
+| VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | planned |
+| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | planned |
+| VIS-8 | C | The web application shows the report of the run it just started. | planned |
+
+### 4.5 The lessons (presets)
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| LES-1 | M | **A TLS 1.3 handshake, the happy path,** with a server certificate from an intermediate. | planned |
+| LES-2 | M | **SNI picks the certificate:** one server, two names, two certificates; and a name it doesn't serve. | planned |
+| LES-3 | M | **ALPN picks the protocol:** the client's offer and the server's preference decide the hello world protocol; and no protocol in common (`no_application_protocol`). | planned |
+| LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | planned |
+| LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | planned |
+| LES-6 | S | **TLS 1.2 and TLS 1.3 compared:** the same setup in both, side by side (VIS-6). | planned |
+| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | planned |
+
+## 5. Security
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | planned |
+| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | planned |
+| SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | planned |
+| SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | planned |
+
+## 6. Quality
+
+| ID | Pri | Requirement | Status |
+|---|---|---|---|
+| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | planned |
+| QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | planned |
+| QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | planned |
+| QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | planned |
+
+## 7. Decisions and open questions
+
+**Decided** (owner, 2026-12-22):
+- **The name:** tls-handshake-lab.
+- **Public from the start,** under the Apache-2.0 licence, which matches
+  Mbed TLS's.
+- **The process:** the same rules as the owner's other projects
+  (dev-process): pull requests from the agent's account, approved by the
+  owner.
+
+**Open, for the owner:**
+1. **How Mbed TLS is carried:** patches on a pinned release (TLS-1,
+   proposed), or a fork on GitHub with a branch. Patches keep the change
+   small and reviewable. A fork is easier to browse.
+2. **The web application's stack:** a small Python server with plain
+   HTML, like tiny-test-harness's reports, is proposed. A larger
+   front-end framework isn't needed for forms and one report.
+3. **Its relation to tiny-test-harness:** reuse its journal and sequence
+   diagram as a dependency (VIS-7), or copy the ideas only.
