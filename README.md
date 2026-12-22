@@ -11,9 +11,11 @@ report is a sequence diagram: each message, each decision, each
 certificate check and each derived key, explained, with links to the RFCs.
 
 **Status:** early. A client and a server do a TLS 1.3 or 1.2 handshake and a
-hello world, from the command line, and draw it as a sequence diagram; there is no web
-application yet. Click a step in the diagram to read what it does and why, with links
-to the RFCs.
+hello world, and the run is drawn as a sequence diagram. Click a step to read
+what it does and why, with links to the RFCs. In the web application you
+choose the host name, the protocols, the TLS version and a mistake in the
+certificate; choosing cipher suites and making your own certificates are
+still to come.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
 TLS shows of a handshake, and what needed a patch, is in
 [docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).
@@ -21,6 +23,15 @@ TLS shows of a handshake, and what needed a patch, is in
 ## Try it
 
 On Linux, with Podman and Python's `cryptography`:
+
+```sh
+scripts/start.sh
+```
+
+Then open <http://localhost:8600>. The first start takes a few minutes, as
+it builds Mbed TLS. Only this computer can reach the page.
+
+The same runs from the command line:
 
 ```sh
 scripts/setup.sh                                      # once: builds the image, fetches the tools

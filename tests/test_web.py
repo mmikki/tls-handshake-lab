@@ -1,0 +1,149 @@
+"""The web application: a setup in, an explained diagram out, and nobody
+else can start a run (SEC-1, SEC-3)."""
+
+import http.client
+import re
+import threading
+import urllib.parse
+
+import pytest
+import web
+
+
+@pytest.fixture(scope="module")
+def lab():
+    server = web.Lab(0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def no_runs(monkeypatch):
+    """Fails the test if a run is started."""
+    started = []
+    monkeypatch.setattr(web, "run", lambda *a: started.append(a))
+    yield
+    assert started == []
+
+
+def ask(lab, method, path, body=None, **headers):
+    connection = http.client.HTTPConnection("127.0.0.1", lab.server_port, timeout=60)
+    try:
+        connection.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
+        answer = connection.getresponse()
+        return answer, answer.read().decode()
+    finally:
+        connection.close()
+
+
+def start(lab, setup, **headers):
+    headers = {"Origin": f"http://127.0.0.1:{lab.server_port}", **headers}
+    return ask(lab, "POST", "/run", urllib.parse.urlencode(setup), **headers)
+
+
+def test_the_page_offers_each_choice_with_its_explanation(lab):
+    answer, text = ask(lab, "GET", "/")
+    assert answer.status == 200
+    for name, choice in web.CHOICES.items():
+        assert f'name="{name}"' in text and choice.about.split("'")[0] in text
+    assert "shows secrets on purpose" in text  # SEC-2
+    assert "script" not in text
+
+
+@pytest.mark.parametrize("preset", web.PRESETS, ids=lambda p: p[0])
+def test_a_lesson_fills_the_form(lab, preset):
+    setup = web.DEFAULTS | preset[2]
+    assert web.read_setup(web.query(setup)[1:]) == setup
+    _, text = ask(lab, "GET", "/" + web.query(setup))
+    selected = re.findall(r'<option value="([^"]*)" selected>', text)
+    assert selected == [setup[name] for name in web.CHOICES]
+    assert text.count("aria-current") == 1
+
+
+@pytest.mark.parametrize("sni, ending", [("shop.example", "passed"), ("other.example", "failed")])
+def test_a_setup_runs_and_shows_its_diagram(lab, sni, ending):
+    answer, _ = start(lab, {"sni": sni, "tls": "1.2"})
+    assert answer.status == 303
+    where = answer.headers["Location"]
+    answer, text = ask(lab, "GET", where)
+    assert answer.status == 200 and f"sni={sni}" in text  # the way back keeps the setup
+    diagram = re.search(r'<iframe src="([^"]+)"', text)[1]
+    answer, text = ask(lab, "GET", diagram)
+    assert answer.status == 200 and f"Asking for {sni}" in text and re.search(rf'"outcome": ?"{ending}"', text)
+    policy = answer.headers["Content-Security-Policy"]
+    assert policy.startswith("sandbox ") and "allow-same-origin" not in policy
+
+
+def test_it_listens_on_this_computer_only(lab):
+    assert lab.server_address[0] == "127.0.0.1"
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "null", "http://localhost:1", ""])
+def test_another_site_cannot_start_a_run(lab, no_runs, origin):
+    assert start(lab, {}, Origin=origin)[0].status == 403
+
+
+def test_a_run_without_an_origin_is_refused(lab, no_runs):
+    assert ask(lab, "POST", "/run", "")[0].status == 403
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_another_name_for_this_address_is_refused(lab, no_runs, method):
+    """DNS rebinding: a site's own name, pointed at 127.0.0.1."""
+    name = f"evil.example:{lab.server_port}"
+    assert ask(lab, method, "/run", "", Host=name, Origin=f"http://{name}")[0].status == 403
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"sni": "--privileged"},
+        {"broken": "<script>"},
+        {"tls": "1.1"},
+        {"volume": "/"},
+        {"alpn": "hello/2\n"},
+        {"sni": ""},
+    ],
+    ids=str,
+)
+def test_only_the_choices_offered_are_accepted(lab, no_runs, form):
+    assert start(lab, form)[0].status == 400
+    answer, text = ask(lab, "GET", "/" + web.query(form))
+    assert answer.status == 400 and "<script>" not in text
+
+
+@pytest.mark.parametrize("length", ["", "-1", "x", "1000000"])
+def test_a_form_of_no_or_too_much_length_is_refused(lab, no_runs, length):
+    assert start(lab, {}, Content_Length=length)[0].status == 400
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/runs/../README.md", "/runs/..%2f..%2fREADME.md/handshake.html", "/runs/20260101-000000-0000", "/README.md",
+     "/runs/20260101-000000-0000/certs/ca.crt", "/runs/", "//evil.example/"],
+)  # fmt: skip
+def test_nothing_but_diagrams_is_served(lab, path):
+    assert ask(lab, "GET", path)[0].status == 404
+
+
+def test_a_runs_keys_and_logs_are_not_served(lab):
+    where = urllib.parse.urlsplit(start(lab, {})[0].headers["Location"]).path
+    assert ask(lab, "GET", where)[0].status == 200
+    for file in ("events.jsonl", "certs", "certs/api.example.key", "run.db"):
+        assert (web.ROOT / where.strip("/") / file).exists()
+        assert ask(lab, "GET", f"{where}/{file}")[0].status == 404
+
+
+def test_a_run_that_fails_to_start_says_why_and_the_lab_goes_on(lab, monkeypatch):
+    def broken(*_):
+        raise FileNotFoundError("podman <b>")
+
+    monkeypatch.setattr(web, "run", broken)
+    answer, text = start(lab, {})
+    assert answer.status == 500 and "podman &lt;b&gt;" in text
+    monkeypatch.setattr(web, "run", lambda *_: (None, [{"event": "lab.text", "text": "no such image"}]))
+    answer, text = start(lab, {})
+    assert answer.status == 500 and "no such image" in text
+    assert ask(lab, "GET", "/")[0].status == 200

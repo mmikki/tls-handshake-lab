@@ -15,6 +15,11 @@ markers = ["sensitive"]
 paths = ["Containerfile", ".containerignore", "lab/run.py"]
 markers = ["sensitive"]
 
+# Who can start a run, and what the browser is served (SEC-1, SEC-3).
+[areas.web]
+paths = ["lab/web.py"]
+markers = ["sensitive"]
+
 [areas.programs]
 paths = ["src/**"]
 
