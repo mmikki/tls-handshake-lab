@@ -77,12 +77,12 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| CFG-1 | M | The learner sets up a scenario in a web application, in the browser, without editing files. Each choice shows a short explanation of what it does in TLS. | planned |
+| CFG-1 | M | The learner sets up a scenario in a web application, in the browser, without editing files. Each choice shows a short explanation of what it does in TLS. | partial: the host name, ALPN, the TLS version and the certificate's mistake (`lab/web.py`, `tests/test_web.py`) |
 | CFG-2 | M | **Certificates:** a root CA, optionally intermediates, a server certificate and optionally a client certificate. For each: the key type and size (ECDSA P-256 and P-384, RSA 2048 and 3072), the subject, the subject alternative names, the validity period, and the key usages and extended key usages. | planned |
-| CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | partial: each is a choice on the command line; the client's check of a wrong usage can't be shown yet |
-| CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | planned |
-| CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | planned |
-| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | planned |
+| CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | partial: each is a choice in the web application and on the command line; the client's check of a wrong usage can't be shown yet |
+| CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | partial: the TLS version and the ALPN order |
+| CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | partial: the TLS version, the SNI and the ALPN offer |
+| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | partial: eight, for LES-1 to LES-4 and the start of LES-6 (`tests/test_web.py`) |
 | CFG-7 | M | A scenario is saved as one readable file (YAML or JSON) that can be shared, put in git, and run without the web application (RUN-4). | planned |
 | CFG-8 | S | The web application warns about a setup that can't work before running it, such as no cipher suite in common, but still lets the learner run it to see the failure. | planned |
 | CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | planned |
@@ -125,7 +125,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | planned |
 | VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | planned |
 | VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0) and explanations on a step (0.15.0) were proposed for this |
-| VIS-8 | C | The web application shows the report of the run it just started. | planned |
+| VIS-8 | C | The web application shows the report of the run it just started. | done: `tests/test_web.py` |
 
 ### 4.5 The lessons (presets)
 
@@ -143,8 +143,8 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | planned |
-| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | planned |
+| SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | done: it listens on 127.0.0.1, and refuses runs asked for by another site or under another host name (`tests/test_web.py`); the containers have no route outside |
+| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | partial: said by the web application and the README, and in the image's name; not by the report |
 | SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | planned |
 | SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | partial: rootless, no capabilities, read-only |
 
@@ -152,7 +152,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | partial: `scripts/setup.sh`; no web application yet |
+| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | done: `scripts/start.sh`; the host also needs Python's `cryptography` |
 | QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | planned |
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | planned |
 | QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | planned |
