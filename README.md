@@ -10,8 +10,25 @@ that records every step of the handshake as a structured event. The run's
 report is a sequence diagram: each message, each decision, each
 certificate check and each derived key, explained, with links to the RFCs.
 
-**Status:** requirements, for review: [docs/requirements.md](docs/requirements.md).
-Nothing runs yet.
+**Status:** early. A client and a server do a TLS 1.3 handshake and a hello
+world, from the command line; there is no web application and no report yet.
+The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
+TLS shows of a handshake without changes to it is in
+[docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).
+
+## Try it
+
+On Linux, with Podman and Python's `cryptography`:
+
+```sh
+podman build -t tls-handshake-lab-unsafe .
+python3 lab/run.py                                    # both sides agree
+python3 lab/run.py --sni shop.example --alpn hello/1  # another certificate, another protocol
+python3 lab/run.py --sni other.example                # a name the server doesn't have
+python3 lab/run.py --alpn hello/9                     # no protocol in common
+```
+
+Each run's events and certificates are kept in `runs/`.
 
 **Not for production.** The instrumented Mbed TLS records keys and
 secrets on purpose, so that the key schedule can be shown. Every key in
