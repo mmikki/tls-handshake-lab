@@ -1,5 +1,10 @@
-# The checks' tools, pinned by hash: scripts/check.sh installs them in build/tools.
-# Made from "pytest" and "ruff" with pip-compile --generate-hashes --strip-extras.
+# The lab's Python tools, pinned by hash: scripts/setup.sh installs them in build/tools.
+# Made from "h11" (tiny-test-harness's one dependency), "pytest" and "ruff" with
+# pip-compile --generate-hashes --strip-extras.
+h11==0.16.0 \
+    --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
+    --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
+    # via -r requirements.in
 iniconfig==2.3.1 \
     --hash=sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960 \
     --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7

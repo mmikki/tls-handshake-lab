@@ -1,0 +1,111 @@
+"""The messages' fields (TLS-4), against what Mbed TLS says itself, and with
+damaged bytes."""
+
+import re
+
+import pytest
+from conftest import BOTH, each_version, find
+from fields import GROUPS, SUITES, decode
+from messages import Reader, messages
+from run import run
+
+
+@pytest.fixture(scope="module", params=["1.3", "1.2"])
+def handshake(request):
+    _, timeline = run("api.example", BOTH, BOTH, request.param)
+    return request.param, timeline, messages(timeline, "client")
+
+
+def fields(found, name):
+    return next(m["fields"] for m in found if m["message"] == name)
+
+
+def test_every_message_is_decoded(handshake):
+    _, _, found = handshake
+    empty = {m["message"] for m in found if not m["fields"]}
+    assert empty <= {"ChangeCipherSpec", "ApplicationData", "ServerHelloDone"}
+    assert not [m for m in found if "undecoded" in m["fields"]]
+
+
+def test_the_hellos_say_what_the_two_sides_asked_for_and_chose(handshake):
+    tls, timeline, found = handshake
+    asked, chose = fields(found, "ClientHello"), fields(found, "ServerHello")
+    assert (asked["sni"], asked["alpn"], asked["versions"]) == ("api.example", "hello/2, hello/1", f"TLS {tls}")
+    assert (chose["version"], chose["retry"]) == (f"TLS {tls}", False)
+    # TLS 1.3 encrypts the chosen protocol, in EncryptedExtensions.
+    assert fields(found, "EncryptedExtensions" if tls == "1.3" else "ServerHello")["alpn"] == "hello/2"
+    assert chose["cipher_suite"] in asked["cipher_suites"]
+    connected = find(timeline, "tls.connected", "client")[0]["cipher_suite"]
+    assert chose["cipher_suite"] == connected.replace("TLS1-3-", "TLS-").replace("-", "_")
+    secret = find(timeline, "tls.secret", "client")[0]
+    assert asked["random"] == secret["client_random"]
+    share = fields(found, "ServerHello" if tls == "1.3" else "ServerKeyExchange")["key_share"]
+    assert share == "x25519" and share in asked["groups"]
+
+
+def test_the_names_are_mbed_tls_s_own(handshake):
+    _, timeline, found = handshake
+    asked = fields(found, "ClientHello")
+    text = "\n".join(e["text"] for e in find(timeline, "mbedtls.debug", "client"))
+    suites = re.findall(r"client hello, add ciphersuite: (\w{4}), (\S+)", text)
+    assert suites
+    for number, name in suites:
+        assert SUITES[int(number, 16)] == name.replace("TLS1-3-", "TLS-").replace("-", "_")
+    assert asked["cipher_suites"][: len(suites)] == [SUITES[int(number, 16)] for number, _ in suites]
+    groups = re.findall(r"NamedGroup: (\S+) \( (\w+) \)", text)
+    assert groups
+    for name, number in groups:
+        assert GROUPS[int(number, 16)].replace("brainpoolP", "bp").replace("r1", "") == name.replace("r1", "")
+    signatures = re.findall(r"sent signature scheme \[\w+\] (\S+)", text)
+    assert asked["signature_algorithms"] == signatures
+
+
+def test_the_certificate_message_holds_the_chain(handshake):
+    _, _, found = handshake
+    sent = fields(found, "Certificate")
+    assert sent["certificates"] == 2
+    assert sent["subjects"] == "CN=api.example, CN=Lab Intermediate"
+    assert sent["issuers"] == "CN=Lab Intermediate, CN=Lab Root"
+
+
+def test_a_message_cut_short_or_too_long_is_refused(handshake):
+    tls, _, found = handshake
+    tried = 0
+    for m in found:
+        if m["message"] in ("ChangeCipherSpec", "ApplicationData") or m["message"].startswith("Alert"):
+            continue
+        body = m["bytes"][4:]
+        # The message's own length is kept right, so the parts inside are tried.
+        for wrong in [body[:n] for n in range(len(body))] + [body + b"\0"]:
+            data = m["bytes"][:1] + len(wrong).to_bytes(3, "big") + wrong
+            try:
+                got = decode(m["message"], data, tls == "1.3")
+            except ValueError:
+                tried += 1
+            else:
+                # Finished has no parts; a hello may end before its extensions.
+                assert m["message"] in ("Finished", "ServerHelloDone") or "extensions" not in got
+    assert tried > 500
+
+
+def test_a_message_that_cannot_be_decoded_is_still_shown():
+    reader = Reader("client")
+    lines = ["dumping 'output record sent to network' (9 bytes)", "0000:  16 03 03 00 04 02 00 00 00  ........."]
+    found = [m for text in lines for m in reader.feed({"event": "mbedtls.debug", "t": 1.0, "text": text})]
+    assert [m["message"] for m in found] == ["ServerHello"]
+    assert found[0]["fields"] == {"undecoded": "2 bytes expected, 0 left"}
+
+
+def test_a_dump_cut_short_is_an_error():
+    reader = Reader("client")
+    reader.feed({"event": "mbedtls.debug", "t": 1.0, "text": "dumping 'output record sent to network' (9 bytes)"})
+    with pytest.raises(ValueError, match="0 of its 9 bytes"):
+        reader.finish()
+
+
+@each_version
+def test_a_refusal_s_alert_has_its_level(tls):
+    _, timeline = run("other.example", BOTH, BOTH, tls)
+    alert = messages(timeline, "client")[-1]
+    assert alert["message"] == "Alert unrecognized_name"
+    assert alert["fields"] == {"alert_level": "fatal", "alert_number": 112}

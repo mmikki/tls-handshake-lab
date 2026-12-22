@@ -1,0 +1,219 @@
+"""What a TLS message says: its fields, decoded from its bytes (TLS-4), for
+TLS 1.3 (RFC 8446) and TLS 1.2 (RFC 5246).
+
+Names are the ones the TLS registries use. A number without a name here is
+shown in hexadecimal. Bytes that don't fit their own lengths raise
+ValueError; nothing is guessed.
+"""
+
+from __future__ import annotations
+
+from cryptography import x509
+
+VERSIONS = {0x0301: "TLS 1.0", 0x0302: "TLS 1.1", 0x0303: "TLS 1.2", 0x0304: "TLS 1.3"}
+SUITES = {  # those Mbed TLS 4.1.2 offers
+    0x00FF: "TLS_EMPTY_RENEGOTIATION_INFO_SCSV",
+    0x1301: "TLS_AES_128_GCM_SHA256",
+    0x1302: "TLS_AES_256_GCM_SHA384",
+    0x1303: "TLS_CHACHA20_POLY1305_SHA256",
+    0x1304: "TLS_AES_128_CCM_SHA256",
+    0x1305: "TLS_AES_128_CCM_8_SHA256",
+    0xC009: "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+    0xC00A: "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+    0xC013: "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+    0xC014: "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+    0xC023: "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+    0xC024: "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+    0xC027: "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+    0xC028: "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+    0xC02B: "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+    0xC02C: "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+    0xC02F: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+    0xC030: "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+    0xC048: "TLS_ECDHE_ECDSA_WITH_ARIA_128_CBC_SHA256",
+    0xC049: "TLS_ECDHE_ECDSA_WITH_ARIA_256_CBC_SHA384",
+    0xC04C: "TLS_ECDHE_RSA_WITH_ARIA_128_CBC_SHA256",
+    0xC04D: "TLS_ECDHE_RSA_WITH_ARIA_256_CBC_SHA384",
+    0xC05C: "TLS_ECDHE_ECDSA_WITH_ARIA_128_GCM_SHA256",
+    0xC05D: "TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384",
+    0xC060: "TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256",
+    0xC061: "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384",
+    0xC072: "TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256",
+    0xC073: "TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384",
+    0xC076: "TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256",
+    0xC077: "TLS_ECDHE_RSA_WITH_CAMELLIA_256_CBC_SHA384",
+    0xC086: "TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_GCM_SHA256",
+    0xC087: "TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_GCM_SHA384",
+    0xC08A: "TLS_ECDHE_RSA_WITH_CAMELLIA_128_GCM_SHA256",
+    0xC08B: "TLS_ECDHE_RSA_WITH_CAMELLIA_256_GCM_SHA384",
+    0xC0AC: "TLS_ECDHE_ECDSA_WITH_AES_128_CCM",
+    0xC0AD: "TLS_ECDHE_ECDSA_WITH_AES_256_CCM",
+    0xC0AE: "TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8",
+    0xC0AF: "TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8",
+    0xCCA8: "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+    0xCCA9: "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+}
+GROUPS = {
+    0x0017: "secp256r1", 0x0018: "secp384r1", 0x0019: "secp521r1", 0x001A: "brainpoolP256r1",
+    0x001B: "brainpoolP384r1", 0x001C: "brainpoolP512r1", 0x001D: "x25519", 0x001E: "x448",
+    0x0100: "ffdhe2048", 0x0101: "ffdhe3072", 0x0102: "ffdhe4096", 0x0103: "ffdhe6144", 0x0104: "ffdhe8192",
+}  # fmt: skip
+SIGNATURES = {
+    0x0401: "rsa_pkcs1_sha256", 0x0501: "rsa_pkcs1_sha384", 0x0601: "rsa_pkcs1_sha512",
+    0x0403: "ecdsa_secp256r1_sha256", 0x0503: "ecdsa_secp384r1_sha384", 0x0603: "ecdsa_secp521r1_sha512",
+    0x0804: "rsa_pss_rsae_sha256", 0x0805: "rsa_pss_rsae_sha384", 0x0806: "rsa_pss_rsae_sha512",
+}  # fmt: skip
+EXTENSIONS = {
+    0: "server_name", 10: "supported_groups", 11: "ec_point_formats", 13: "signature_algorithms",
+    16: "application_layer_protocol_negotiation", 22: "encrypt_then_mac", 23: "extended_master_secret",
+    35: "session_ticket", 41: "pre_shared_key", 42: "early_data", 43: "supported_versions", 44: "cookie",
+    45: "psk_key_exchange_modes", 47: "certificate_authorities", 49: "post_handshake_auth", 51: "key_share",
+    0xFF01: "renegotiation_info",
+}  # fmt: skip
+# A ServerHello with this random is a HelloRetryRequest (RFC 8446, 4.1.3).
+RETRY = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
+
+
+def name(table: dict[int, str], number: int) -> str:
+    return table.get(number, f"0x{number:04x}")
+
+
+class Bytes:
+    """Reads numbers and length-prefixed parts, and never past the end."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def __bool__(self) -> bool:
+        return bool(self.data)
+
+    def take(self, size: int) -> bytes:
+        if size > len(self.data):
+            raise ValueError(f"{size} bytes expected, {len(self.data)} left")
+        taken, self.data = self.data[:size], self.data[size:]
+        return taken
+
+    def number(self, size: int) -> int:
+        return int.from_bytes(self.take(size), "big")
+
+    def part(self, length_size: int) -> Bytes:
+        return Bytes(self.take(self.number(length_size)))
+
+    def numbers(self) -> list[int]:
+        found = []
+        while self:
+            found.append(self.number(2))
+        return found
+
+    def end(self) -> None:
+        if self:
+            raise ValueError(f"{len(self.data)} bytes left over")
+
+
+def extensions(data: Bytes, sender: str) -> dict:
+    """The names of the extensions in order, and the fields of those the lab
+    explains. `sender` is the message: some differ between the hellos."""
+    fields: dict = {"extensions": []}
+    while data:
+        kind, body = data.number(2), data.part(2)
+        fields["extensions"].append(name(EXTENSIONS, kind))
+        if kind == 0 and body:  # a server answers with an empty one
+            names = body.part(2)
+            names.number(1)
+            fields["sni"] = names.part(2).data.decode("ascii", "replace")
+        elif kind == 16:
+            protocols, offered = body.part(2), []
+            while protocols:
+                offered.append(protocols.part(1).data.decode("ascii", "replace"))
+            fields["alpn"] = ", ".join(offered)
+        elif kind == 43:
+            versions = body.part(1).numbers() if sender == "ClientHello" else [body.number(2)]
+            fields["versions" if sender == "ClientHello" else "version"] = ", ".join(
+                name(VERSIONS, v) for v in versions
+            )
+        elif kind == 51:
+            shares, groups = body.part(2) if sender == "ClientHello" else body, []
+            while shares:
+                groups.append(name(GROUPS, shares.number(2)))
+                if sender != "HelloRetryRequest":
+                    shares.part(2)
+            fields["key_share"] = ", ".join(groups)
+        elif kind == 10:
+            fields["groups"] = [name(GROUPS, g) for g in body.part(2).numbers()]
+        elif kind == 13:
+            fields["signature_algorithms"] = [name(SIGNATURES, s) for s in body.part(2).numbers()]
+    return fields
+
+
+def hello(body: Bytes, message: str) -> dict:
+    version, random = name(VERSIONS, body.number(2)), body.take(32)
+    if random == RETRY:
+        message = "HelloRetryRequest"
+    fields: dict = {"version": version, "random": random.hex(), "session_id": body.part(1).data.hex()}
+    if message == "ClientHello":
+        # The version field stays at 1.2; supported_versions says the rest.
+        fields["cipher_suites"] = [name(SUITES, s) for s in body.part(2).numbers()]
+        body.part(1)  # compression methods: only "none" since TLS 1.3
+    else:
+        fields["cipher_suite"] = name(SUITES, body.number(2))
+        body.number(1)
+    if body:
+        fields |= extensions(body.part(2), message)
+    if message == "ClientHello":
+        fields["legacy_version"] = fields.pop("version")
+        fields.setdefault("versions", fields["legacy_version"])
+    else:
+        fields["retry"] = message == "HelloRetryRequest"
+    return fields
+
+
+def certificate(body: Bytes, tls13: bool) -> dict:
+    if tls13:
+        body.part(1)  # the request's context, empty for a server
+    entries, chain = body.part(3), []
+    while entries:
+        chain.append(x509.load_der_x509_certificate(entries.part(3).data))
+        if tls13:
+            entries.part(2)
+    return {
+        "certificates": len(chain),
+        "subjects": ", ".join(c.subject.rfc4514_string() for c in chain),
+        "issuers": ", ".join(c.issuer.rfc4514_string() for c in chain),
+    }
+
+
+def signature(body: Bytes) -> dict:
+    return {"signature_algorithm": name(SIGNATURES, body.number(2)), "signature": body.part(2).data.hex()}
+
+
+def decode(message: str, data: bytes, tls13: bool) -> dict:
+    """The fields of one message, as lab/messages.py names it. Most values are
+    text; long lists are lists."""
+    if message.startswith("Alert "):
+        return {"alert_level": {1: "warning", 2: "fatal"}.get(data[0], str(data[0])), "alert_number": data[1]}
+    if message in ("ChangeCipherSpec", "ApplicationData", "unreadable record"):
+        return {}
+    whole = Bytes(data)
+    whole.number(1)
+    body = whole.part(3)
+    whole.end()
+    if message in ("ClientHello", "ServerHello"):
+        fields = hello(body, message)
+    elif message == "EncryptedExtensions":
+        fields = extensions(body.part(2), message)
+    elif message == "Certificate":
+        fields = certificate(body, tls13)
+    elif message == "CertificateVerify":
+        fields = signature(body)
+    elif message == "ServerKeyExchange":  # ECDHE, the only kind the lab's certificates lead to
+        if body.number(1) != 3:
+            return {}
+        fields = {"key_share": name(GROUPS, body.number(2)), "public_key": body.part(1).data.hex(), **signature(body)}
+    elif message == "ClientKeyExchange":
+        fields = {"public_key": body.part(1).data.hex()}
+    elif message == "Finished":
+        fields = {"verify_data": body.take(len(body.data)).hex()}
+    else:
+        return {}
+    body.end()
+    return fields

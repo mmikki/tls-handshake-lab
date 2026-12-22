@@ -11,7 +11,8 @@ report is a sequence diagram: each message, each decision, each
 certificate check and each derived key, explained, with links to the RFCs.
 
 **Status:** early. A client and a server do a TLS 1.3 or 1.2 handshake and a
-hello world, from the command line; there is no web application and no report yet.
+hello world, from the command line, and draw it as a sequence diagram; there is no web
+application yet, and the diagram's steps aren't explained yet.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
 TLS shows of a handshake, and what needed a patch, is in
 [docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).
@@ -21,7 +22,7 @@ TLS shows of a handshake, and what needed a patch, is in
 On Linux, with Podman and Python's `cryptography`:
 
 ```sh
-podman build -t tls-handshake-lab-unsafe .
+scripts/setup.sh                                      # once: builds the image, fetches the tools
 python3 lab/run.py                                    # both sides agree
 python3 lab/run.py --sni shop.example --alpn hello/1  # another certificate, another protocol
 python3 lab/run.py --sni other.example                # a name the server doesn't have
@@ -30,7 +31,8 @@ python3 lab/run.py --tls 1.2                          # the older handshake
 python3 lab/run.py --broken missing-intermediate      # a certificate refused; --help lists them
 ```
 
-Each run's events and certificates are kept in `runs/`. `scripts/check.sh`
+Each run gets a directory in `runs/`, with its sequence diagram
+(`handshake.html`, which opens in any browser), its events and its certificates. `scripts/check.sh`
 runs the tests and the other checks, as CI does.
 
 **Not for production.** The instrumented Mbed TLS records keys and
