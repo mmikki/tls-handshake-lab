@@ -118,13 +118,13 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| VIS-1 | M | A run's report is a sequence diagram between the client and the server, like tiny-test-harness's: each handshake message is an arrow, and each state change, decision, check and derived key is a note on its side. | partial: the messages as arrows, and the events as notes; without explanations (`tests/test_report.py`) |
-| VIS-2 | M | Each step opens to show its decoded fields and its bytes, and a short explanation of what it does, with a link to the RFC section (RFC 8446 for TLS 1.3, RFC 5246 for 1.2, RFC 6066 for SNI, RFC 7301 for ALPN, RFC 5280 for certificates). | partial: fields and bytes; no explanations or RFC links |
-| VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | partial: alerts in red, with the certificate checks among the log events |
+| VIS-1 | M | A run's report is a sequence diagram between the client and the server, like tiny-test-harness's: each handshake message is an arrow, and each state change, decision, check and derived key is a note on its side. | done: `tests/test_report.py` |
+| VIS-2 | M | Each step opens to show its decoded fields and its bytes, and a short explanation of what it does, with a link to the RFC section (RFC 8446 for TLS 1.3, RFC 5246 for 1.2, RFC 6066 for SNI, RFC 7301 for ALPN, RFC 5280 for certificates). | done: `lab/explain.py`, on every kind of run (`tests/test_report.py`) |
+| VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | done: the failed check in red, before its alert (`tests/test_report.py`) |
 | VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | done: `tests/test_report.py` |
 | VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | planned |
 | VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | planned |
-| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness 0.14.0, whose arrows between two programs were proposed for this |
+| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0) and explanations on a step (0.15.0) were proposed for this |
 | VIS-8 | C | The web application shows the report of the run it just started. | planned |
 
 ### 4.5 The lessons (presets)
@@ -196,7 +196,8 @@ uses the harness as a dependency, and adds only its explanations and RFC
 links on top of the report. Without it, the lab would draw its own
 diagram from the same journal.
 
-**Since then:** tiny-test-harness 0.14.0 (2026-12-22) draws those arrows, and the
-lab uses it. The harness stamps a record when it is stored, and two programs'
+**Since then:** tiny-test-harness 0.14.0 (2026-12-22) draws those arrows, and
+0.15.0 (2026-12-22) shows an event's own explanation and links in its panel. The
+lab uses both, and its texts are in `lab/explain.py`. The harness stamps a record when it is stored, and two programs'
 events can arrive out of order, so the lab writes the journal after the run, in
 the order of the events' own times (`lab/report.py`).

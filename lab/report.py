@@ -14,6 +14,7 @@ import sys
 import time
 from pathlib import Path
 
+import explain
 from messages import messages
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -44,7 +45,53 @@ def message_event(message: dict) -> dict:
     return event
 
 
-def story(timeline: list[dict]) -> list[tuple[float, str, dict]]:
+def sender(message: dict, program: str) -> str:
+    return program if message["way"] == "sent" else PEER[program]
+
+
+def common_name(name: str) -> str:
+    return name.removeprefix("CN=")
+
+
+def caption(e: dict) -> tuple[str, str, bool] | None:
+    """The label and detail of an event that is part of the story, and
+    whether it went well. The others are shown on request."""
+    kind = e.get("event")
+    if kind == "cert.issuer":
+        tried = f"{common_name(e['candidate'])} ({e['source']}): " if e["candidate"] else ""
+        good = e["result"] in ("issuer", "other name")
+        return f"who issued {common_name(e['subject'])}?", tried + e["result"], good
+    if kind == "cert.checked":
+        good = not e["flags"]
+        return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", e["problems"].strip(), good
+    if kind == "tls.sni":
+        good = bool(e["chosen"])
+        return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
+    if kind == "tls.connected":
+        return "handshake done", ", ".join(x for x in (e["version"], e["alpn"]) if x), True
+    if kind in ("app.request", "app.answer"):
+        return kind.removeprefix("app."), e["text"], True
+    if kind == "lab.failed":
+        return f"{e['what']} failed", e["error"], False
+    return None
+
+
+def for_the_lab(model: dict) -> dict:
+    """The harness's diagram, in the lab's words: the steps that tell the
+    story are shown from the start."""
+    for participant in model["participants"]:
+        participant["role"] = f"TLS {participant['id']}"
+    model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
+    for step in model["steps"]:
+        if step["kind"] == "marker":
+            step["label"] = step["label"].replace("test function", "run")
+        elif step["kind"] == "note" and (told := caption(step["record"]["attributes"])):
+            step["label"], step["detail"], good = told
+            step["group"], step["style"] = "", "dut" if good else "rejected"
+    return model
+
+
+def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
     """(time, program, event) for each step worth showing, in order."""
     told = [m for program in PEER for m in messages(timeline, program)]
     steps = [(m["t"], m["program"], message_event(m)) for m in told]
@@ -58,18 +105,22 @@ def story(timeline: list[dict]) -> list[tuple[float, str, dict]]:
             if sent is not None:
                 event["message"] = sent[2]["message"]
                 sent[2][f"read_by_{program}"] = False
+    for m, (_, program, event) in zip(told, steps, strict=True):
+        event["about"] = explain.message(event["message"], sender(m, program), {**m["fields"], **event}, tls13)
     for e in timeline:
         if e["event"] != "mbedtls.debug" and "t" in e:
             level = "error" if e["event"] == "lab.failed" else "info"
-            steps.append(
-                (e["t"], e["program"], {"level": level, **{k: v for k, v in e.items() if k not in ("t", "program")}})
-            )
+            fields = {k: v for k, v in e.items() if k not in ("t", "program")}
+            steps.append((e["t"], e["program"], {"level": level, **fields, "about": explain.event(e, tls13)}))
+    for _, _, event in steps:
+        if event["about"] is None:
+            del event["about"]
     return sorted(steps, key=lambda step: step[0])
 
 
-def write_report(timeline: list[dict], title: str, directory: Path) -> Path:
+def write_report(timeline: list[dict], title: str, directory: Path, tls: str) -> Path:
     """Writes the journal and the diagram, and returns the diagram's path."""
-    steps = story(timeline)
+    steps = story(timeline, tls == "1.3")
     path, page = directory / "run.db", directory / "handshake.html"
     failed = [f"{e['program']}: {e['error']}" for e in timeline if e["event"] == "lab.failed"]
     done = sum(e["event"] == "lab.done" for e in timeline)
@@ -98,5 +149,5 @@ def write_report(timeline: list[dict], title: str, directory: Path) -> Path:
             [(t, t + since_boot, run_id, seq) for seq, t in times.items()],
         )
     db.close()
-    page.write_text(sequence.render(sequence.build(path, title, run_id, directory)))
+    page.write_text(sequence.render(for_the_lab(sequence.build(path, title, run_id, directory))))
     return page
