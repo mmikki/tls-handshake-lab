@@ -63,14 +63,25 @@ def server_hello(f: dict, tls13: bool) -> dict:
         text += (
             f"\n\nIt also answers ALPN: they will speak {f['alpn']}. In TLS 1.2 this is visible to anyone on the path."
         )
+    text += (
+        "\n\nIn TLS 1.2, the suite's name also says how the server signs: with ECDSA or RSA, by its certificate's key. "
+        "TLS 1.3 chooses that apart from the suite."
+    )
     return about(text + "\n\nThe key exchange is still to come.", (5246, "7.4.1.3"), (7301, "3.2"))
 
 
 def certificate(f: dict, tls13: bool) -> dict:
     text = (
         f"The server's certificate, and the ones that link it to a root the client may trust: {f.get('subjects')}. "
-        "The root itself isn't sent, as the client must have it already.\n\n"
+        "The root itself isn't sent, as the client must have it already."
     )
+    if f.get("names"):
+        text += f"\n\nThe server's own certificate names the hosts it is for: {f['names']}."
+        if "*" in f["names"]:
+            text += " The * stands for one label, so it covers shop.example but not www.shop.example."
+        elif "," in f["names"]:
+            text += " One certificate can name several, and anyone who gets it sees them all."
+    text += f" The keys, in the same order: {f.get('keys')}.\n\n"
     text += (
         "In TLS 1.3 it is encrypted, so who the server is can't be read here."
         if tls13
@@ -140,12 +151,13 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
         return about(
             "The server signs the handshake so far with its certificate's private key. That proves it holds the key, and "
             "isn't just showing someone else's certificate. As the signature covers this handshake's fresh random "
-            "values, an old one can't be used again.", (8446, "4.4.3"),
+            f"values, an old one can't be used again.\n\nThe signature is {f.get('signature_algorithm')}: its first part "
+            "follows the kind of the certificate's key.", (8446, "4.4.3"),
         )  # fmt: skip
     if name == "ServerKeyExchange":
         return about(
             f"The server's public key for this connection only ({f.get('key_share')}), signed with its certificate's "
-            "private key. The signature proves it holds that key.\n\nAs the key is thrown away afterwards, someone who "
+            f"private key, as {f.get('signature_algorithm')}. The signature proves it holds that key.\n\nAs the key is thrown away afterwards, someone who "
             "steals the certificate's key later still can't read this connection: forward secrecy.", (8422, "5.4"),
         )  # fmt: skip
     if name == "ServerHelloDone":

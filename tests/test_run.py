@@ -1,6 +1,7 @@
 """The lab's runs, and what Mbed TLS shows of them, in TLS 1.3 and 1.2."""
 
 import pytest
+from certificates import KEYS, Certificates
 from conftest import BOTH, each_version, find
 from messages import messages
 from run import run
@@ -104,7 +105,7 @@ GOOD_CHAIN = [
     ],
 )  # fmt: skip
 def test_a_broken_certificate_is_refused_for_its_own_reason(tls, broken, refused, flag, alert, issuers):
-    _, timeline = run("api.example", BOTH, BOTH, tls, broken)
+    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(broken=broken))
     tried = [(e["subject"], e["candidate"], e["source"], e["result"]) for e in find(timeline, "cert.issuer", "client")]
     assert tried == issuers
     problems = {e["subject"]: e["flags"] for e in find(timeline, "cert.checked", "client") if e["flags"]}
@@ -119,7 +120,56 @@ def test_a_broken_certificate_is_refused_for_its_own_reason(tls, broken, refused
 
 @each_version
 def test_a_certificate_for_clients_is_never_sent(tls):
-    _, timeline = run("api.example", BOTH, BOTH, tls, "wrong-usage")
+    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(broken="wrong-usage"))
     assert sent_and_received(timeline, "client", "server") == ["ClientHello"]
     assert "Alert handshake_failure" in sent_and_received(timeline, "server", "client")
     assert not find(timeline, "cert.checked", "client")
+
+
+@each_version
+@pytest.mark.parametrize(
+    "key, ca_key", [("p384", "p384"), ("rsa2048", "p256"), ("p256", "rsa2048"), ("rsa3072", "rsa3072")]
+)
+def test_each_kind_of_key_works_and_signs_as_its_kind(tls, key, ca_key):
+    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(key, ca_key))
+    assert not [e for e in timeline if e["event"] in ("lab.failed", "lab.text")]
+    sent = {m["message"]: m["fields"] for m in messages(timeline, "server") if m["way"] == "sent"}
+    curves = {"ECDSA P-256": "ECDSA secp256r1", "ECDSA P-384": "ECDSA secp384r1"}
+    shown = [curves.get(KEYS[k], KEYS[k]) for k in (key, ca_key)]
+    assert sent["Certificate"]["keys"] == ", ".join(shown)
+    signed = sent["CertificateVerify" if tls == "1.3" else "ServerKeyExchange"]["signature_algorithm"]
+    assert signed.startswith("rsa_" if key.startswith("rsa") else "ecdsa_")
+    if tls == "1.2":
+        assert ("ECDHE_RSA" if key.startswith("rsa") else "ECDHE_ECDSA") in sent["ServerHello"]["cipher_suite"]
+
+
+@each_version
+@pytest.mark.parametrize("count, between", [(0, []), (2, ["CN=Lab Upper Intermediate", "CN=Lab Intermediate"])])
+def test_the_chain_is_checked_from_the_root_down(tls, count, between):
+    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(intermediates=count))
+    checks = [(e["subject"], e["flags"]) for e in find(timeline, "cert.checked", "client")]
+    assert checks == [(name, 0) for name in (ROOT, *between, LEAF)]
+    sent = next(m for m in messages(timeline, "server") if m["message"] == "Certificate")
+    assert sent["fields"]["subjects"] == ", ".join([LEAF, *reversed(between)])
+
+
+@each_version
+@pytest.mark.parametrize("names, shown", [("both", "shop.example, api.example"), ("wildcard", "*.example")])
+def test_one_certificate_serves_both_hosts(tls, names, shown):
+    for sni in ("api.example", "shop.example"):
+        _, timeline = run(sni, BOTH, BOTH, tls, Certificates(names=names))
+        assert find(timeline, "tls.connected", "client")
+        assert [e["flags"] for e in find(timeline, "cert.checked", "client")] == [0, 0, 0]
+        sent = next(m for m in messages(timeline, "server") if m["message"] == "Certificate")
+        assert sent["fields"]["names"] == shown
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"key": "rsa512"}, {"ca_key": "x"}, {"names": "all"}, {"intermediates": 3}, {"broken": "x"},
+     {"intermediates": 0, "broken": "missing-intermediate"}],
+    ids=str,
+)  # fmt: skip
+def test_certificates_that_cannot_be_made_are_refused(wrong):
+    with pytest.raises(ValueError):
+        Certificates(**wrong)

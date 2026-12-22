@@ -147,3 +147,16 @@ def test_a_run_that_fails_to_start_says_why_and_the_lab_goes_on(lab, monkeypatch
     answer, text = start(lab, {})
     assert answer.status == 500 and "no such image" in text
     assert ask(lab, "GET", "/")[0].status == 200
+
+
+def test_the_certificate_choices_reach_the_run(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(web, "run", lambda *a: asked.append(a) or (None, []))
+    start(lab, {"key": "rsa3072", "ca_key": "p384", "intermediates": "2", "names": "both", "broken": "expired"})
+    assert asked[0][-1] == web.Certificates("rsa3072", "p384", 2, "both", "expired")
+
+
+def test_choices_that_do_not_fit_together_are_explained(lab, no_runs):
+    answer, text = start(lab, {"intermediates": "0", "broken": "missing-intermediate"})
+    assert answer.status == 400 and "There is no intermediate to forget" in text
+    assert "broken=missing-intermediate" in text  # the way back keeps the setup
