@@ -33,7 +33,7 @@ def test_every_message_sent_is_one_arrow_in_order(tls, choices):
         assert step["t"] - drawn[0]["t"] == pytest.approx(message["t"] - sent[0]["t"], abs=1e-5)
     assert [p["id"] for p in model["participants"]] == ["client", "server"]
     page = (directory / "handshake.html").read_text()
-    assert "ClientHello" in page and "<script src" not in page  # one file, on its own (VIS-4)
+    assert "ClientHello" in page and "<script src" not in page and "<link" not in page  # one file, on its own (VIS-4)
 
 
 def test_an_alert_the_server_cannot_read_says_so():

@@ -15,7 +15,8 @@ hello world, and the run is drawn as a sequence diagram. Click a step to read
 what it does and why, with links to the RFCs. In the web application you
 choose the host name, the protocols, the TLS version, the ciphers and key
 exchange, the certificates of both sides, with a mistake if you like, and what
-each side checks and whom it trusts. A setup can be saved as a file, shared and run again.
+each side checks and whom it trusts. A setup can be saved as a file, shared and run again, and two
+runs can be shown side by side, such as the same setup in TLS 1.2 and 1.3.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
 TLS shows of a handshake, and what needed a patch, is in
 [docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).
