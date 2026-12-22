@@ -10,9 +10,10 @@ markers = ["process"]
 paths = ["patches/**"]
 markers = ["sensitive"]
 
-# What runs in the containers, and how closed they are (SEC-1, SEC-4).
+# What runs in the containers, how closed they are, and which values may reach
+# them (SEC-1, SEC-3, SEC-4).
 [areas.containers]
-paths = ["Containerfile", ".containerignore", "lab/run.py"]
+paths = ["Containerfile", ".containerignore", "lab/run.py", "lab/scenario.py"]
 markers = ["sensitive"]
 
 # Who can start a run, and what the browser is served (SEC-1, SEC-3).

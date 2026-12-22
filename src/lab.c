@@ -77,6 +77,15 @@ static void on_debug(void *ctx, int level, const char *file, int line, const cha
     end();
 }
 
+static int expecting; /* a client: has lab_expect been called? */
+static const char *expected;
+
+void lab_expect(const char *name)
+{
+    expecting = 1;
+    expected = name;
+}
+
 static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
     (void)ctx;
@@ -91,6 +100,9 @@ static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flag
     field("subject", subject, strlen(subject));
     field("issuer", issuer, strlen(issuer));
     field("problems", why, strlen(why));
+    if (depth == 0 && expecting) {
+        field("expected", expected != NULL ? expected : "", expected != NULL ? strlen(expected) : 0);
+    }
     end();
     return 0;
 }
@@ -190,8 +202,21 @@ int lab_handshake(mbedtls_ssl_context *ssl)
 {
     while (!mbedtls_ssl_is_handshake_over(ssl)) {
         int before = ssl->MBEDTLS_PRIVATE(state);
-        int ret = mbedtls_ssl_handshake_step(ssl);
+        int ret = 0;
+        if (expecting && before == MBEDTLS_SSL_SERVER_CERTIFICATE) {
+            ret = mbedtls_ssl_set_hostname(ssl, expected);
+        }
+        if (ret == 0) {
+            ret = mbedtls_ssl_handshake_step(ssl);
+        }
         int after = ssl->MBEDTLS_PRIVATE(state);
+        if (ret == 0 && expecting && before == MBEDTLS_SSL_SERVER_CERTIFICATE && after != before) {
+            if ((mbedtls_ssl_get_verify_result(ssl) & MBEDTLS_X509_BADCERT_SKIP_VERIFY) != 0) {
+                lab_event("cert.unchecked", "skipped", "everything", NULL);
+            } else if (expected == NULL) {
+                lab_event("cert.unchecked", "skipped", "name", NULL);
+            }
+        }
         if (after != before) {
             begin("tls.state");
             fprintf(stderr, ",\"left\":%d,\"entered\":%d", before, after);

@@ -39,7 +39,7 @@ from scenario import (
     load,
 )  # fmt: skip
 
-RUN = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
+RUN = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 
 STYLE = """
 :root { --bg: #f4f6f7; --panel: #fff; --ink: #172026; --muted: #5a6872; --line: #d3dade; --accent: #1d5d8a;

@@ -19,6 +19,11 @@ void lab_event(const char *event, ...);
 void lab_observe_conf(mbedtls_ssl_config *conf, int debug_level);
 void lab_observe_ssl(mbedtls_ssl_context *ssl);
 
+/* The name a client's peer must have, or NULL to check none. Mbed TLS uses one
+ * name for the SNI and for this check: mbedtls_ssl_set_hostname sets the SNI's,
+ * and lab_handshake changes it to this one before the certificate comes. */
+void lab_expect(const char *name);
+
 /* Runs the handshake a step at a time, with an event for each state, and one
  * for what Mbed TLS found wrong with the peer's certificate after the checks
  * that lab_observe_conf reports. */

@@ -84,6 +84,12 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", e["problems"].strip(), good
     if kind == "cert.unfit":
         return "certificate not fit for this", e["problems"].strip(), False
+    if kind == "cert.unchecked":
+        return (
+            f"{'certificate' if e['skipped'] == 'everything' else 'name'} not checked",
+            f"it is for {e['names']}",
+            False,
+        )
     if kind == "tls.sni":
         good = bool(e["chosen"])
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
@@ -130,7 +136,10 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
     for m, (_, program, event) in zip(told, steps, strict=True):
         event["about"] = explain.message(event["message"], sender(m, program), {**m["fields"], **event}, tls13)
     asked = any(m["message"] == "CertificateRequest" for m in told)
+    shown = [m["fields"].get("names", "") for m in told if m["message"] == "Certificate" and m["program"] == "client"]
     for e in timeline:
+        if e["event"] == "cert.unchecked":
+            e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] != "mbedtls.debug" and "t" in e:
             level = "error" if e["event"] == "lab.failed" else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program")}

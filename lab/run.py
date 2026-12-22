@@ -7,11 +7,13 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --tls 1.2
     python3 lab/run.py --broken missing-intermediate
     python3 lab/run.py --key rsa2048 --intermediates 2 --names wildcard
+    python3 lab/run.py --sni none                         # the client doesn't say which host it wants
+    python3 lab/run.py --broken wrong-name --checks no-name
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
-Each run gets its own directory under runs/, with its certificates, its keys
-the sequence diagram
-(handshake.html) and events.jsonl. The keys are made for the run and never used again (SEC-2).
+Each run gets its own directory under runs/, with its certificates and keys, the
+sequence diagram (handshake.html) and events.jsonl. The keys are made for the
+run and never used again (SEC-2).
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from pathlib import Path
 from certificates import BROKEN, HOSTS, Certificates, make_certificates
 from messages import messages
 from report import write_report
-from scenario import CHOICES, GROUPS, SUITES, checked, dump, load
+from scenario import CHOICES, GROUPS, NO_SNI, SUITES, UNSAID, checked, dump, load
 
 ROOT = Path(__file__).parents[1]
 IMAGE = "tls-handshake-lab-unsafe"
@@ -71,14 +73,14 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     the setup is checked here, before anything reaches a container (SEC-3)."""
     setup = checked(given)
     tls = setup["tls"]
-    ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+    ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
     directory = ROOT / "runs" / ident
     certs = directory / "certs"
     certs.mkdir(parents=True)
     (directory / "setup.json").write_text(dump(setup))
     make_certificates(certs, Certificates(
         setup["key"], setup["ca_key"], int(setup["intermediates"]), setup["names"], setup["broken"] or None,
-        setup["client_cert"] or None,
+        setup["client_cert"] or None, setup["trusts"], setup["server_trusts"],
     ))  # fmt: skip
     server_name, client_name = f"lab-{ident}-server", f"lab-{ident}-client"
     # The server has no network but its own loopback, and the client joins it:
@@ -87,6 +89,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     # is more than a pipe holds, and a program that waits on a full pipe hangs.
     logs = {name: directory / f"{name}.log" for name in ("server", "client")}
     own = ("/certs/device.crt", "/certs/device.key") if setup["client_cert"] else ("-", "-")
+    host = UNSAID if setup["sni"] == NO_SNI else setup["sni"]
+    ca = "-" if setup["checks"] == "nothing" else "/certs/ca.crt"
+    names = ("-" if setup["sni"] == NO_SNI else host, "-" if setup["checks"] else host)  # said, and checked
     hosts = [part for h in HOSTS for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
     server = None
     try:
@@ -109,7 +114,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             )
             wait_for(logs["server"], '"lab.listening"', server)
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
-                                     "/certs/ca.crt", setup["sni"], setup["alpn"], *numbers(setup["ciphers"], setup["groups"]), *own), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     ca, *names, setup["alpn"], *numbers(setup["ciphers"], setup["groups"]), *own), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
     finally:
         # The client first: it uses the server's network.
@@ -123,9 +128,12 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
-    title = f"TLS {tls}::Asking for {setup['sni']}, offering {setup['alpn'].replace(',', ', ')}"
+    asking = f"Wanting {host} without saying so" if setup["sni"] == NO_SNI else f"Asking for {host}"
+    title = f"TLS {tls}::{asking}, offering {setup['alpn'].replace(',', ', ')}"
     if setup["broken"]:
         title += f": {BROKEN[setup['broken']]}"
+    if setup["checks"]:
+        title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     write_report(timeline, title, directory, tls)
     return directory, timeline
 

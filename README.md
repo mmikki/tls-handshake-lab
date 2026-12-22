@@ -14,8 +14,8 @@ certificate check and each derived key, explained, with links to the RFCs.
 hello world, and the run is drawn as a sequence diagram. Click a step to read
 what it does and why, with links to the RFCs. In the web application you
 choose the host name, the protocols, the TLS version, the ciphers and key
-exchange, and the certificates of both sides, with a mistake if you like. A
-setup can be saved as a file, shared and run again.
+exchange, the certificates of both sides, with a mistake if you like, and what
+each side checks and whom it trusts. A setup can be saved as a file, shared and run again.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
 TLS shows of a handshake, and what needed a patch, is in
 [docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).
@@ -43,6 +43,8 @@ python3 lab/run.py --tls 1.2                          # the older handshake
 python3 lab/run.py --key rsa2048 --names wildcard     # another kind of certificate
 python3 lab/run.py --client-auth required --client-cert good  # the client proves itself too
 python3 lab/run.py --server-groups secp256r1          # the client guesses wrong
+python3 lab/run.py --sni none                         # the client doesn't say which host it wants
+python3 lab/run.py --broken wrong-name --checks no-name  # and doesn't notice that it got another's
 python3 lab/run.py --setup my-setup.json              # one saved from the web application
 python3 lab/run.py --broken missing-intermediate      # a certificate refused; --help lists them
 ```
