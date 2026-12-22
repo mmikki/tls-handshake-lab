@@ -1,0 +1,233 @@
+#include "lab.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+
+#include <mbedtls/debug.h>
+#include <mbedtls/error.h>
+#include <mbedtls/x509_crt.h>
+
+static void put_string(const char *s, size_t len)
+{
+    putc('"', stderr);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') {
+            fprintf(stderr, "\\%c", c);
+        } else if (c < 0x20 || c >= 0x7F) {
+            fprintf(stderr, "\\u%04x", c);
+        } else {
+            putc(c, stderr);
+        }
+    }
+    putc('"', stderr);
+}
+
+static void begin(const char *event)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t); /* one clock for both containers */
+    fprintf(stderr, "{\"t\":%lld.%09ld,\"event\":", (long long)t.tv_sec, t.tv_nsec);
+    put_string(event, strlen(event));
+}
+
+static void field(const char *key, const char *value, size_t len)
+{
+    putc(',', stderr);
+    put_string(key, strlen(key));
+    putc(':', stderr);
+    put_string(value, len);
+}
+
+static void end(void)
+{
+    fputs("}\n", stderr);
+}
+
+void lab_event(const char *event, ...)
+{
+    va_list args;
+    va_start(args, event);
+    begin(event);
+    for (const char *key; (key = va_arg(args, const char *)) != NULL;) {
+        const char *value = va_arg(args, const char *);
+        field(key, value, strlen(value));
+    }
+    end();
+    va_end(args);
+}
+
+static void on_debug(void *ctx, int level, const char *file, int line, const char *text)
+{
+    (void)ctx;
+    const char *slash = strrchr(file, '/');
+    size_t len = strlen(text);
+    while (len > 0 && text[len - 1] == '\n') {
+        len--;
+    }
+    begin("mbedtls.debug");
+    fprintf(stderr, ",\"level\":%d,\"line\":%d", level, line);
+    file = slash != NULL ? slash + 1 : file;
+    field("file", file, strlen(file));
+    field("text", text, len);
+    end();
+}
+
+static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
+{
+    (void)ctx;
+    char subject[256] = "", issuer[256] = "", why[512] = "";
+    mbedtls_x509_dn_gets(subject, sizeof subject, &crt->subject);
+    mbedtls_x509_dn_gets(issuer, sizeof issuer, &crt->issuer);
+    if (*flags != 0) {
+        mbedtls_x509_crt_verify_info(why, sizeof why, "", *flags);
+    }
+    begin("cert.checked");
+    fprintf(stderr, ",\"depth\":%d,\"flags\":%lu", depth, (unsigned long)*flags);
+    field("subject", subject, strlen(subject));
+    field("issuer", issuer, strlen(issuer));
+    field("problems", why, strlen(why));
+    end();
+    return 0;
+}
+
+#if defined(MBEDTLS_LAB_EVENTS)
+/* From patches/0001: no header has it, as it isn't Mbed TLS's. */
+extern void (*mbedtls_lab_issuer_cb)(const mbedtls_x509_crt *child, const mbedtls_x509_crt *candidate, int trusted,
+                                     const char *result);
+
+static void on_issuer(const mbedtls_x509_crt *child, const mbedtls_x509_crt *candidate, int trusted,
+                      const char *result)
+{
+    char subject[256] = "", issuer[256] = "", tried[256] = "";
+    mbedtls_x509_dn_gets(subject, sizeof subject, &child->subject);
+    mbedtls_x509_dn_gets(issuer, sizeof issuer, &child->issuer);
+    if (candidate != NULL) {
+        mbedtls_x509_dn_gets(tried, sizeof tried, &candidate->subject);
+    }
+    lab_event("cert.issuer", "subject", subject, "issuer", issuer, "candidate", tried, "from",
+              candidate == NULL ? "" : trusted ? "trusted" : "sent", "result", result, NULL);
+}
+#endif
+
+static const char *secret_name(mbedtls_ssl_key_export_type type)
+{
+    /* The names Wireshark reads (SSLKEYLOGFILE), for RUN-5. */
+    switch (type) {
+    case MBEDTLS_SSL_KEY_EXPORT_TLS12_MASTER_SECRET: return "CLIENT_RANDOM";
+    case MBEDTLS_SSL_KEY_EXPORT_TLS1_3_CLIENT_EARLY_SECRET: return "CLIENT_EARLY_TRAFFIC_SECRET";
+    case MBEDTLS_SSL_KEY_EXPORT_TLS1_3_EARLY_EXPORTER_SECRET: return "EARLY_EXPORTER_SECRET";
+    case MBEDTLS_SSL_KEY_EXPORT_TLS1_3_CLIENT_HANDSHAKE_TRAFFIC_SECRET: return "CLIENT_HANDSHAKE_TRAFFIC_SECRET";
+    case MBEDTLS_SSL_KEY_EXPORT_TLS1_3_SERVER_HANDSHAKE_TRAFFIC_SECRET: return "SERVER_HANDSHAKE_TRAFFIC_SECRET";
+    case MBEDTLS_SSL_KEY_EXPORT_TLS1_3_CLIENT_APPLICATION_TRAFFIC_SECRET: return "CLIENT_TRAFFIC_SECRET_0";
+    case MBEDTLS_SSL_KEY_EXPORT_TLS1_3_SERVER_APPLICATION_TRAFFIC_SECRET: return "SERVER_TRAFFIC_SECRET_0";
+    default: return "UNKNOWN";
+    }
+}
+
+static void put_hex(const char *key, const unsigned char *data, size_t len)
+{
+    fprintf(stderr, ",\"%s\":\"", key);
+    for (size_t i = 0; i < len; i++) {
+        fprintf(stderr, "%02x", data[i]);
+    }
+    putc('"', stderr);
+}
+
+static void on_key(void *ctx, mbedtls_ssl_key_export_type type, const unsigned char *secret, size_t len,
+                   const unsigned char client_random[32], const unsigned char server_random[32],
+                   mbedtls_tls_prf_types prf)
+{
+    (void)ctx;
+    (void)server_random;
+    (void)prf;
+    const char *name = secret_name(type);
+    begin("tls.secret");
+    field("name", name, strlen(name));
+    put_hex("client_random", client_random, 32);
+    put_hex("secret", secret, len);
+    end();
+}
+
+void lab_observe_conf(mbedtls_ssl_config *conf, int debug_level)
+{
+    mbedtls_debug_set_threshold(debug_level);
+    mbedtls_ssl_conf_dbg(conf, on_debug, NULL);
+    mbedtls_ssl_conf_verify(conf, on_verify, NULL);
+#if defined(MBEDTLS_LAB_EVENTS)
+    mbedtls_lab_issuer_cb = on_issuer;
+#endif
+}
+
+void lab_observe_ssl(mbedtls_ssl_context *ssl)
+{
+    mbedtls_ssl_set_export_keys_cb(ssl, on_key, NULL);
+}
+
+int lab_handshake(mbedtls_ssl_context *ssl)
+{
+    while (!mbedtls_ssl_is_handshake_over(ssl)) {
+        int before = ssl->MBEDTLS_PRIVATE(state);
+        int ret = mbedtls_ssl_handshake_step(ssl);
+        int after = ssl->MBEDTLS_PRIVATE(state);
+        if (after != before) {
+            begin("tls.state");
+            fprintf(stderr, ",\"left\":%d,\"entered\":%d", before, after);
+            end();
+        }
+        if (ret != 0 && ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            return ret;
+        }
+    }
+    const char *alpn = mbedtls_ssl_get_alpn_protocol(ssl);
+    lab_event("tls.connected", "version", mbedtls_ssl_get_version(ssl), "cipher_suite",
+              mbedtls_ssl_get_ciphersuite(ssl), "alpn", alpn != NULL ? alpn : "", NULL);
+    return 0;
+}
+
+int lab_set_version(mbedtls_ssl_config *conf, const char *version)
+{
+    mbedtls_ssl_protocol_version v;
+    if (strcmp(version, "1.3") == 0) {
+        v = MBEDTLS_SSL_VERSION_TLS1_3;
+    } else if (strcmp(version, "1.2") == 0) {
+        v = MBEDTLS_SSL_VERSION_TLS1_2;
+    } else {
+        fprintf(stderr, "the TLS version is 1.2 or 1.3\n");
+        return -1;
+    }
+    mbedtls_ssl_conf_min_tls_version(conf, v);
+    mbedtls_ssl_conf_max_tls_version(conf, v);
+    return 0;
+}
+
+void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1])
+{
+    size_t n = 0;
+    char *save = NULL;
+    for (char *p = strtok_r(text, ",", &save); p != NULL && n < LAB_MAX_ALPN; p = strtok_r(NULL, ",", &save)) {
+        list[n++] = p;
+    }
+    list[n] = NULL;
+}
+
+int lab_fail(const char *what, int ret)
+{
+    char text[160] = "", code[16];
+    mbedtls_strerror(ret, text, sizeof text);
+    snprintf(code, sizeof code, "-0x%04X", (unsigned)-ret);
+    lab_event("lab.failed", "what", what, "code", code, "error", text, NULL);
+    return 1;
+}
+
+void lab_close(mbedtls_net_context *conn)
+{
+    unsigned char rest[512];
+    shutdown(conn->fd, SHUT_WR);
+    while (mbedtls_net_recv_timeout(conn, rest, sizeof rest, 1000) > 0) {
+    }
+    mbedtls_net_free(conn);
+}

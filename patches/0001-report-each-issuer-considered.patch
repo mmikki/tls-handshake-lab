@@ -1,0 +1,86 @@
+Report each certificate considered as an issuer
+
+Why (TLS-2): a bad signature, a missing intermediate and an unknown root all
+end in the flag MBEDTLS_X509_BADCERT_NOT_TRUSTED, and neither the debug
+output nor the verification callback tells them apart. This calls a function
+of the program's for each candidate, with the check that ruled it out.
+
+Without MBEDTLS_LAB_EVENTS the calls compile to nothing.
+
+--- a/library/x509_crt.c
++++ b/library/x509_crt.c
+@@ -2196,6 +2196,22 @@
+     return 0;
+ }
+ 
++#if defined(MBEDTLS_LAB_EVENTS)
++/* tls-handshake-lab: told of each certificate considered as child's issuer,
++ * and what came of it. candidate is NULL when none was left. */
++void (*mbedtls_lab_issuer_cb)(const mbedtls_x509_crt *child,
++                              const mbedtls_x509_crt *candidate,
++                              int trusted, const char *result) = NULL;
++#define LAB_ISSUER(child, candidate, trusted, result) \
++    do { \
++        if (mbedtls_lab_issuer_cb != NULL) { \
++            mbedtls_lab_issuer_cb(child, candidate, trusted, result); \
++        } \
++    } while (0)
++#else
++#define LAB_ISSUER(child, candidate, trusted, result) do { } while (0)
++#endif
++
+ /*
+  * Find a suitable parent for child in candidates, or return NULL.
+  *
+@@ -2278,12 +2294,16 @@
+     for (parent = candidates; parent != NULL; parent = parent->next) {
+         /* basic parenting skills (name, CA bit, key usage) */
+         if (x509_crt_check_parent(child, parent, top) != 0) {
++            LAB_ISSUER(child, parent, top,
++                       x509_name_cmp(&child->issuer, &parent->subject) != 0 ?
++                       "other name" : "not allowed to sign");
+             continue;
+         }
+ 
+         /* +1 because stored max_pathlen is 1 higher that the actual value */
+         if (parent->max_pathlen > 0 &&
+             (size_t) parent->max_pathlen < 1 + path_cnt - self_cnt) {
++            LAB_ISSUER(child, parent, top, "chain too long");
+             continue;
+         }
+ 
+@@ -2307,6 +2327,9 @@
+ #endif
+ 
+         signature_is_good = ret == 0;
++        if (!signature_is_good) {
++            LAB_ISSUER(child, parent, top, "bad signature");
++        }
+         if (top && !signature_is_good) {
+             continue;
+         }
+@@ -2320,12 +2343,16 @@
+                 fallback_signature_is_good = signature_is_good;
+             }
+ 
++            LAB_ISSUER(child, parent, top, "out of date");
+             continue;
+         }
+ #else
+         ((void) now);
+ #endif
+ 
++        if (signature_is_good) {
++            LAB_ISSUER(child, parent, top, "issuer");
++        }
+         *r_parent = parent;
+         *r_signature_is_good = signature_is_good;
+ 
+@@ -2628,6 +2655,7 @@
+ 
+         /* No parent? We're done here */
+         if (parent == NULL) {
++            LAB_ISSUER(child, NULL, 0, "no issuer found");
+             *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+             return 0;
+         }

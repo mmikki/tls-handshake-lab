@@ -1,0 +1,85 @@
+# What Mbed TLS shows without a patch
+
+TLS-2 says a patch is added only for what Mbed TLS can't already show. This
+is what it shows, found on 2026-12-22 by running the lab's client and server
+on an unpatched Mbed TLS 4.1.2, with TLS 1.3 and TLS 1.2.
+
+**The answer: nearly everything.** One gap has needed a patch: why a
+certificate's chain was refused.
+
+## Where it comes from
+
+- **The debug output** at level 4 (`mbedtls_ssl_conf_dbg`): about 970 lines
+  a side for one TLS 1.3 handshake. It is text for people, not an interface.
+- **The callbacks:** certificate verification, key export and SNI.
+- **The state,** read between steps of `mbedtls_ssl_handshake_step`. It is a
+  private field.
+
+## What each requirement gets
+
+| Requirement | Without a patch | Missing |
+|---|---|---|
+| TLS-3 states | Each step, on both sides, as our own event | Nothing |
+| TLS-4 messages | Every message's bytes in plaintext, both directions, from the dumps made before encryption and after decryption | The fields must be decoded from the bytes, by the lab |
+| TLS-5 decisions | What was chosen: version, cipher suite, group and signature algorithm in the debug output, SNI in our callback, ALPN from the API. What it was chosen from: the ClientHello and the scenario | The reason a candidate was passed over is given for some choices only |
+| TLS-6 certificate checks | The chain, and each certificate's result with its flags | **Which check failed, when the flag is "not trusted"** (below) |
+| TLS-7 alerts | Each alert sent and received, with level and number, and the error that led to it | The link from the check to the alert is the order of events, not a field |
+| TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The four traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
+| TLS-9 records | Each record's type, length and bytes, and when each side switches keys | Nothing |
+
+`lab/messages.py` rebuilds the messages from the debug output.
+`tests/test_run.py` checks that what one side sent is, byte for byte, what
+the other received.
+
+TLS 1.2 differs in the record header: it shows an encrypted record's type,
+where TLS 1.3 calls every one application data.
+
+## The gap: why a chain was refused
+
+Seven broken certificates (CFG-3), each a test in both versions:
+
+| Broken | What the client reports | Alert |
+|---|---|---|
+| Expired | flag 0x01, expired | certificate_expired |
+| Not valid yet | flag 0x200, starts in the future | certificate_unknown |
+| Wrong name | flag 0x04, name mismatch | bad_certificate |
+| Signature doesn't verify | flag 0x08, not trusted | unknown_ca |
+| Missing intermediate | flag 0x08, not trusted | unknown_ca |
+| Unknown root | flag 0x08, not trusted | unknown_ca |
+| Only for client use, on the server | Nothing: the server refuses to use it and stops | handshake_failure, from the server |
+
+Three different mistakes give the same flag and the same alert.
+[Patch 0001](../patches/0001-report-each-issuer-considered.patch) tells them
+apart. For each certificate the library considers as an issuer, it reports
+which one, whether it was trusted or sent, and what came of it:
+
+| Broken | The server's certificate (its issuer: the intermediate) | The intermediate (its issuer: the root) |
+|---|---|---|
+| Signature doesn't verify | the intermediate sent: **bad signature** | the trusted root: issuer |
+| Missing intermediate | **no issuer found** | not reached |
+| Unknown root | the intermediate sent: issuer | **no issuer found** |
+
+The patch only adds calls and changes no decision. Built without
+`MBEDTLS_LAB_EVENTS`, the libraries are the same, byte for byte, as without
+the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
+
+## What the lab shows that may surprise
+
+- **In TLS 1.3, the server doesn't learn why the client refused it.** Mbed
+  TLS's client sends its alert in the clear, though the server already
+  expects encrypted records. The server can't read it, answers
+  `bad_record_mac`, and reports a MAC failure. RFC 8446 (A.1) allows the
+  alert in the clear, but says a client should first switch to the handshake
+  keys if possible. In TLS 1.2 the server reads the alert.
+- **Mbed TLS's server won't send a certificate that isn't for servers,** so
+  the client never gets to refuse it. Showing the client's check needs a
+  server that sends it anyway.
+
+## What follows
+
+1. **Messages, key schedule and records need no patch.** The lab decodes the
+   messages' bytes itself.
+2. **The debug texts are tied to the pinned release.** The tests are there to
+   fail when a new release changes the ones that are read.
+3. **Not looked at yet:** mutual TLS, resumption, HelloRetryRequest and
+   pre-shared keys.
