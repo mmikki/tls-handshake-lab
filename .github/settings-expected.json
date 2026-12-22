@@ -44,6 +44,15 @@
         "deletion": {},
         "non_fast_forward": {},
         "required_linear_history": {},
+        "required_status_checks": {
+          "strict_required_status_checks_policy": false,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            "lint (app 15368)",
+            "tests (app 15368)",
+            "upstream (app 15368)"
+          ]
+        },
         "pull_request": {
           "required_approving_review_count": 1,
           "dismiss_stale_reviews_on_push": true,
