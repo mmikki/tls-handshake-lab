@@ -7,6 +7,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --tls 1.2
     python3 lab/run.py --broken missing-intermediate
     python3 lab/run.py --key rsa2048 --intermediates 2 --names wildcard
+    python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
 Each run gets its own directory under runs/, with its certificates, its keys
 the sequence diagram
@@ -24,9 +25,10 @@ import sys
 import time
 from pathlib import Path
 
-from certificates import BROKEN, HOSTS, KEYS, NAMES, Certificates, make_certificates
+from certificates import BROKEN, HOSTS, Certificates, make_certificates
 from messages import messages
 from report import write_report
+from scenario import CHOICES, GROUPS, SUITES, checked, dump, load
 
 ROOT = Path(__file__).parents[1]
 IMAGE = "tls-handshake-lab-unsafe"
@@ -39,6 +41,12 @@ def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
             "--network", network, "--cap-drop", "all",
             "--security-opt", "no-new-privileges", "--read-only", "--volume", f"{certs}:/certs:ro,Z",
             IMAGE, *command]  # fmt: skip
+
+
+def numbers(ciphers: str, groups: str) -> tuple[str, str]:
+    """A side's cipher suites and groups, as its program takes them."""
+    ids = [GROUPS[g] for g in groups.split(",") if g]
+    return tuple(",".join(map(str, found)) or "-" for found in (SUITES.get(ciphers, ()), ids))
 
 
 def wait_for(path: Path, text: str, process: subprocess.Popen) -> None:
@@ -58,31 +66,50 @@ def events(program: str, log: Path) -> list[dict]:
     return found
 
 
-def run(
-    sni: str, client_alpn: str, server_alpn: str, tls: str = "1.3", certificates: Certificates | None = None
-) -> tuple[Path, list[dict]]:
+def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
+    """Runs a setup, and returns the run's directory and events. Whoever asks,
+    the setup is checked here, before anything reaches a container (SEC-3)."""
+    setup = checked(given)
+    tls = setup["tls"]
     ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
     directory = ROOT / "runs" / ident
     certs = directory / "certs"
     certs.mkdir(parents=True)
-    certificates = certificates or Certificates()
-    make_certificates(certs, certificates)
+    (directory / "setup.json").write_text(dump(setup))
+    make_certificates(certs, Certificates(
+        setup["key"], setup["ca_key"], int(setup["intermediates"]), setup["names"], setup["broken"] or None,
+        setup["client_cert"] or None,
+    ))  # fmt: skip
     server_name, client_name = f"lab-{ident}-server", f"lab-{ident}-client"
     # The server has no network but its own loopback, and the client joins it:
     # there is no route outside to close (SEC-1).
     # Each program's output goes to a file: at Mbed TLS's full debug level it
     # is more than a pipe holds, and a program that waits on a full pipe hangs.
     logs = {name: directory / f"{name}.log" for name in ("server", "client")}
+    own = ("/certs/device.crt", "/certs/device.key") if setup["client_cert"] else ("-", "-")
     hosts = [part for h in HOSTS for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
     server = None
     try:
         with open(logs["server"], "w") as server_log, open(logs["client"], "w") as client_log:
             server = subprocess.Popen(
-                container(server_name, "none", certs, "lab-server", PORT, tls, server_alpn, *hosts), stderr=server_log
+                container(
+                    server_name,
+                    "none",
+                    certs,
+                    "lab-server",
+                    PORT,
+                    tls,
+                    setup["server_alpn"],
+                    *numbers(setup["server_ciphers"], setup["server_groups"]),
+                    setup["client_auth"] or "no",
+                    "/certs/devices.crt",
+                    *hosts,
+                ),
+                stderr=server_log,
             )
             wait_for(logs["server"], '"lab.listening"', server)
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
-                                     "/certs/ca.crt", sni, client_alpn), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     "/certs/ca.crt", setup["sni"], setup["alpn"], *numbers(setup["ciphers"], setup["groups"]), *own), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
     finally:
         # The client first: it uses the server's network.
@@ -96,32 +123,26 @@ def run(
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
-    title = f"TLS {tls}::Asking for {sni}, offering {client_alpn.replace(',', ', ')}"
-    if certificates.broken:
-        title += f": {BROKEN[certificates.broken]}"
+    title = f"TLS {tls}::Asking for {setup['sni']}, offering {setup['alpn'].replace(',', ', ')}"
+    if setup["broken"]:
+        title += f": {BROKEN[setup['broken']]}"
     write_report(timeline, title, directory, tls)
     return directory, timeline
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sni", default="api.example", help="the name the client asks for")
-    parser.add_argument("--alpn", default="hello/2,hello/1", help="the protocols the client offers")
-    parser.add_argument("--server-alpn", default="hello/2,hello/1", help="the protocols the server speaks")
-    parser.add_argument("--tls", choices=("1.2", "1.3"), default="1.3", help="the version both sides speak")
-    parser.add_argument("--broken", choices=BROKEN, help="; ".join(f"{k}: {v}" for k, v in BROKEN.items()))
-    parser.add_argument("--key", choices=KEYS, default="p256", help="the server's own key")
-    parser.add_argument("--ca-key", choices=KEYS, default="p256", help="the root's and the intermediates' keys")
-    parser.add_argument(
-        "--intermediates", type=int, choices=(0, 1, 2), default=1, help="between the root and the server"
-    )
-    parser.add_argument("--names", choices=NAMES, default="own", help="; ".join(f"{k}: {v}" for k, v in NAMES.items()))
-    args = parser.parse_args()
+    parser.add_argument("--setup", type=Path, metavar="FILE", help="a setup saved from the web application, or a run's")
+    for name, choice in CHOICES.items():
+        values = "; ".join(v if v == text else f"{v or repr(v)}: {text}" for v, text in choice.options.items())
+        parser.add_argument(f"--{name.replace('_', '-')}", metavar="...", help=f"{choice.title}. {values}")
+    given = {name: value for name, value in vars(parser.parse_args()).items() if value is not None}
     try:
-        certificates = Certificates(args.key, args.ca_key, args.intermediates, args.names, args.broken)
-    except ValueError as e:
+        file = given.pop("setup", None)
+        setup = checked((load(file.read_bytes()) if file else {}) | given)
+    except (OSError, ValueError) as e:
         parser.error(str(e))
-    directory, timeline = run(args.sni, args.alpn, args.server_alpn, args.tls, certificates)
+    directory, timeline = run(setup)
     start = min((e["t"] for e in timeline if "t" in e), default=0)
     lines = []
     for e in timeline:

@@ -1,6 +1,7 @@
 /* The lab's client: one connection, one hello, then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN]
- * The SNI is also the name the server's certificate must have. */
+ *   lab-client HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN] SUITES GROUPS CRT KEY
+ * The SNI is also the name the server's certificate must have. CRT and KEY are
+ * the client's own, for a server that asks, or "-". */
 #include "lab.h"
 
 #include <signal.h>
@@ -8,13 +9,14 @@
 #include <string.h>
 
 #include <mbedtls/net_sockets.h>
+#include <mbedtls/pk.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
 int main(int argc, char **argv)
 {
-    if (argc != 7) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN]\n", argv[0]);
+    if (argc != 11) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI ALPN[,ALPN] SUITES GROUPS CRT KEY\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -24,11 +26,14 @@ int main(int argc, char **argv)
     mbedtls_net_context conn;
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
-    mbedtls_x509_crt ca;
+    mbedtls_x509_crt ca, own;
+    mbedtls_pk_context key;
     mbedtls_net_init(&conn);
     mbedtls_ssl_config_init(&conf);
     mbedtls_ssl_init(&ssl);
     mbedtls_x509_crt_init(&ca);
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&key);
     if (psa_crypto_init() != PSA_SUCCESS) {
         return lab_fail("psa_crypto_init", 0);
     }
@@ -41,11 +46,17 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    if (lab_set_version(&conf, argv[3]) != 0) {
+    if (lab_set_version(&conf, argv[3]) != 0 || lab_set_suites_and_groups(&conf, argv[7], argv[8]) != 0) {
         return 2;
     }
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&conf, &ca, NULL);
+    if (strcmp(argv[9], "-") != 0 &&
+        ((ret = mbedtls_x509_crt_parse_file(&own, argv[9])) != 0 ||
+         (ret = mbedtls_pk_parse_keyfile(&key, argv[10], NULL)) != 0 ||
+         (ret = mbedtls_ssl_conf_own_cert(&conf, &own, &key)) != 0)) {
+        return lab_fail("own certificate", ret);
+    }
     if (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0) {
         return lab_fail("alpn", ret);
     }

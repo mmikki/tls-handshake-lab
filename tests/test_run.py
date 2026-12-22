@@ -1,10 +1,9 @@
 """The lab's runs, and what Mbed TLS shows of them, in TLS 1.3 and 1.2."""
 
 import pytest
-from certificates import KEYS, Certificates
-from conftest import BOTH, each_version, find
+from certificates import KEYS
+from conftest import BOTH, each_version, find, run
 from messages import messages
-from run import run
 
 FLIGHTS = {  # what each side sends up to its Finished
     "1.3": (
@@ -105,7 +104,7 @@ GOOD_CHAIN = [
     ],
 )  # fmt: skip
 def test_a_broken_certificate_is_refused_for_its_own_reason(tls, broken, refused, flag, alert, issuers):
-    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(broken=broken))
+    _, timeline = run("api.example", BOTH, BOTH, tls, broken=broken or "")
     tried = [(e["subject"], e["candidate"], e["source"], e["result"]) for e in find(timeline, "cert.issuer", "client")]
     assert tried == issuers
     problems = {e["subject"]: e["flags"] for e in find(timeline, "cert.checked", "client") if e["flags"]}
@@ -120,7 +119,7 @@ def test_a_broken_certificate_is_refused_for_its_own_reason(tls, broken, refused
 
 @each_version
 def test_a_certificate_for_clients_is_never_sent(tls):
-    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(broken="wrong-usage"))
+    _, timeline = run("api.example", BOTH, BOTH, tls, broken="wrong-usage")
     assert sent_and_received(timeline, "client", "server") == ["ClientHello"]
     assert "Alert handshake_failure" in sent_and_received(timeline, "server", "client")
     assert not find(timeline, "cert.checked", "client")
@@ -131,7 +130,7 @@ def test_a_certificate_for_clients_is_never_sent(tls):
     "key, ca_key", [("p384", "p384"), ("rsa2048", "p256"), ("p256", "rsa2048"), ("rsa3072", "rsa3072")]
 )
 def test_each_kind_of_key_works_and_signs_as_its_kind(tls, key, ca_key):
-    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(key, ca_key))
+    _, timeline = run("api.example", BOTH, BOTH, tls, key=key, ca_key=ca_key)
     assert not [e for e in timeline if e["event"] in ("lab.failed", "lab.text")]
     sent = {m["message"]: m["fields"] for m in messages(timeline, "server") if m["way"] == "sent"}
     curves = {"ECDSA P-256": "ECDSA secp256r1", "ECDSA P-384": "ECDSA secp384r1"}
@@ -146,7 +145,7 @@ def test_each_kind_of_key_works_and_signs_as_its_kind(tls, key, ca_key):
 @each_version
 @pytest.mark.parametrize("count, between", [(0, []), (2, ["CN=Lab Upper Intermediate", "CN=Lab Intermediate"])])
 def test_the_chain_is_checked_from_the_root_down(tls, count, between):
-    _, timeline = run("api.example", BOTH, BOTH, tls, Certificates(intermediates=count))
+    _, timeline = run("api.example", BOTH, BOTH, tls, intermediates=str(count))
     checks = [(e["subject"], e["flags"]) for e in find(timeline, "cert.checked", "client")]
     assert checks == [(name, 0) for name in (ROOT, *between, LEAF)]
     sent = next(m for m in messages(timeline, "server") if m["message"] == "Certificate")
@@ -157,7 +156,7 @@ def test_the_chain_is_checked_from_the_root_down(tls, count, between):
 @pytest.mark.parametrize("names, shown", [("both", "shop.example, api.example"), ("wildcard", "*.example")])
 def test_one_certificate_serves_both_hosts(tls, names, shown):
     for sni in ("api.example", "shop.example"):
-        _, timeline = run(sni, BOTH, BOTH, tls, Certificates(names=names))
+        _, timeline = run(sni, BOTH, BOTH, tls, names=names)
         assert find(timeline, "tls.connected", "client")
         assert [e["flags"] for e in find(timeline, "cert.checked", "client")] == [0, 0, 0]
         sent = next(m for m in messages(timeline, "server") if m["message"] == "Certificate")
@@ -166,10 +165,133 @@ def test_one_certificate_serves_both_hosts(tls, names, shown):
 
 @pytest.mark.parametrize(
     "wrong",
-    [{"key": "rsa512"}, {"ca_key": "x"}, {"names": "all"}, {"intermediates": 3}, {"broken": "x"},
-     {"intermediates": 0, "broken": "missing-intermediate"}],
+    [{"key": "rsa512"}, {"ca_key": "x"}, {"names": "all"}, {"intermediates": "3"}, {"broken": "x"},
+     {"intermediates": "0", "broken": "missing-intermediate"}],
     ids=str,
 )  # fmt: skip
 def test_certificates_that_cannot_be_made_are_refused(wrong):
     with pytest.raises(ValueError):
-        Certificates(**wrong)
+        run(**wrong)
+
+
+@pytest.mark.parametrize("groups, server_groups, first, then", [
+    ("", "secp256r1", "x25519", "secp256r1"),
+    ("secp256r1,x25519", "", "secp256r1", None),
+    ("x25519,secp256r1", "x25519,secp256r1", "x25519", None),
+])  # fmt: skip
+def test_a_wrong_key_share_costs_a_retry(groups, server_groups, first, then):
+    _, timeline = run(groups=groups, server_groups=server_groups)
+    from_client = sent_and_received(timeline, "client", "server")
+    from_server = sent_and_received(timeline, "server", "client")
+    hellos = [m["fields"] for m in messages(timeline, "client") if m["message"] == "ClientHello"]
+    assert [h["key_share"] for h in hellos] == ([first, then] if then else [first])
+    assert from_client.count("ClientHello") == len(hellos)
+    assert from_server.count("HelloRetryRequest") == len(hellos) - 1
+    assert find(timeline, "tls.connected", "client") and find(timeline, "tls.connected", "server")
+    chosen = next(m["fields"] for m in messages(timeline, "server") if m["message"] == "ServerHello")
+    assert chosen["key_share"] == (then or first)
+
+
+@each_version
+@pytest.mark.parametrize("key", ["p256", "rsa2048"])
+@pytest.mark.parametrize("cipher, name", [("aes128", "AES_128_GCM_SHA256"), ("aes256", "AES_256_GCM_SHA384"),
+                                          ("chacha20", "CHACHA20_POLY1305_SHA256")])  # fmt: skip
+def test_one_side_can_fix_the_cipher(tls, key, cipher, name):
+    side = "ciphers" if key == "p256" else "server_ciphers"
+    _, timeline = run(tls=tls, key=key, **{side: cipher})
+    assert find(timeline, "tls.connected", "client")
+    chosen = next(m["fields"] for m in messages(timeline, "server") if m["message"] == "ServerHello")
+    assert chosen["cipher_suite"].endswith(name)
+
+
+@each_version
+def test_no_cipher_in_common_is_a_handshake_failure(tls):
+    _, timeline = run(tls=tls, ciphers="aes128", server_ciphers="chacha20")
+    assert sent_and_received(timeline, "server", "client") == ["Alert handshake_failure"]
+    assert not find(timeline, "tls.connected", "client")
+
+
+@each_version
+def test_no_group_in_common_ends_without_an_alert(tls):
+    """RFC 8446 (4.1.1) demands one, but Mbed TLS 4.1.2 sends none. If this
+    fails after an update, docs/what-mbedtls-shows.md needs one too."""
+    _, timeline = run(tls=tls, groups="secp256r1", server_groups="secp384r1")
+    assert not [m for m in messages(timeline, "server") if m["message"].startswith("Alert")]
+    assert find(timeline, "lab.failed", "server")[0]["code"] == "-0x6E00"
+    assert find(timeline, "lab.failed", "client")[0]["code"] == "-0x7280"  # the connection just ended
+
+
+def test_whose_order_decides_the_cipher():
+    """The page says: the client's in TLS 1.3, the server's in 1.2."""
+    _, timeline = run()
+    hello = next(m["fields"] for m in messages(timeline, "client") if m["message"] == "ClientHello")
+    chosen = next(m["fields"] for m in messages(timeline, "client") if m["message"] == "ServerHello")
+    assert chosen["cipher_suite"] == next(
+        s for s in hello["cipher_suites"] if s.startswith("TLS_") and "_WITH_" not in s
+    )
+
+
+DEVICE, DEVICES_ROOT = "CN=device-1", "CN=Lab Devices Root"
+
+
+def names(timeline, program, way="sent"):
+    return [m["message"] for m in messages(timeline, program) if m["way"] == way]
+
+
+@each_version
+@pytest.mark.parametrize("auth", ["optional", "required"])
+def test_a_client_with_a_good_certificate_is_known_to_the_server(tls, auth):
+    _, timeline = run(tls=tls, client_auth=auth, client_cert="good")
+    from_client = sent_and_received(timeline, "client", "server")
+    sent_and_received(timeline, "server", "client")
+    assert from_client.index("Certificate") < from_client.index("CertificateVerify") < from_client.index("Finished")
+    checks = [(e["subject"], e["flags"]) for e in find(timeline, "cert.checked", "server")]
+    assert checks == [(DEVICES_ROOT, 0), (DEVICE, 0)]
+    answer = '{"hello":"world","host":"api.example","client":"CN=device-1"}'
+    assert find(timeline, "app.answer", "client")[0]["text"] == answer
+    own = next(m for m in messages(timeline, "client") if m["message"] == "Certificate" and m["way"] == "sent")
+    assert own["encrypted"] == (tls == "1.3")  # in 1.2, anyone can see which device it is
+    asked = next(m["fields"] for m in messages(timeline, "client") if m["message"] == "CertificateRequest")
+    assert asked["signature_algorithms"]
+    if tls == "1.2":
+        assert asked["authorities"] == "Lab Devices Root"
+
+
+@each_version
+def test_a_server_that_does_not_ask_gets_no_certificate(tls):
+    _, timeline = run(tls=tls, client_cert="good")
+    assert not {"Certificate", "CertificateVerify"} & set(names(timeline, "client"))
+    assert "client" not in find(timeline, "app.answer", "client")[0]["text"]
+
+
+@each_version
+@pytest.mark.parametrize("own", ["", "expired", "untrusted", "wrong-usage"])
+def test_a_server_that_only_asks_goes_on_but_does_not_know_the_client(tls, own):
+    _, timeline = run(tls=tls, client_auth="optional", client_cert=own)
+    assert find(timeline, "app.answer", "client")[0]["text"] == '{"hello":"world","host":"api.example"}'
+
+
+@each_version
+@pytest.mark.parametrize(
+    "own, flags, alert",
+    [
+        ("", None, {"1.3": "Alert no_certificate", "1.2": None}),
+        ("expired", 0x01, "Alert certificate_expired"),
+        ("untrusted", 0x08, "Alert unknown_ca"),
+        ("wrong-usage", 0, "Alert unsupported_certificate"),
+    ],
+)
+def test_a_server_that_demands_a_certificate_refuses_the_rest(tls, own, flags, alert):
+    _, timeline = run(tls=tls, client_auth="required", client_cert=own)
+    assert not find(timeline, "tls.connected", "server") and not find(timeline, "app.request", "server")
+    assert not find(timeline, "app.answer", "client")
+    checked = [e["flags"] for e in find(timeline, "cert.checked", "server") if e["subject"] == DEVICE]
+    assert checked == ([] if flags is None else [flags])
+    assert [e["flags"] for e in find(timeline, "cert.unfit", "server")] == ([0x1000] if own == "wrong-usage" else [])
+    alert = alert[tls] if isinstance(alert, dict) else alert
+    assert [m for m in names(timeline, "server") if m.startswith("Alert")] == ([alert] if alert else [])
+    # In TLS 1.3 the client is done before the server has checked, and Mbed
+    # TLS's server sends the alert with keys that the client has left behind.
+    assert bool(find(timeline, "tls.connected", "client")) == (tls == "1.3")
+    last = names(timeline, "client", "received")[-1]
+    assert last == ("unreadable record" if tls == "1.3" else alert or "ServerHelloDone")

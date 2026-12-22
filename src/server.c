@@ -1,7 +1,9 @@
 /* The lab's server: one connection, one hello, then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3 ALPN[,ALPN] NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
- * them; the first is the default, for a client that sends no name. */
+ * them; the first is the default, for a client that sends no name. AUTH is no,
+ * optional or required: whether the client is asked for a certificate, which
+ * one of CLIENT_CA must have issued. */
 #include "lab.h"
 
 #include <signal.h>
@@ -44,8 +46,8 @@ static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name
 
 int main(int argc, char **argv)
 {
-    if (argc < 7 || (argc - 4) % 3 != 0 || (argc - 4) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 11 || (argc - 8) % 3 != 0 || (argc - 8) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -67,7 +69,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 4; i < argc; i += 3) {
+    for (int i = 8; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -78,8 +80,18 @@ int main(int argc, char **argv)
         }
     }
     chosen = hosts[0].name;
-    if (lab_set_version(&conf, argv[2]) != 0) {
+    if (lab_set_version(&conf, argv[2]) != 0 || lab_set_suites_and_groups(&conf, argv[4], argv[5]) != 0) {
         return 2;
+    }
+    mbedtls_x509_crt client_ca;
+    mbedtls_x509_crt_init(&client_ca);
+    if (strcmp(argv[6], "no") != 0) {
+        if ((ret = mbedtls_x509_crt_parse_file(&client_ca, argv[7])) != 0) {
+            return lab_fail("client ca", ret);
+        }
+        mbedtls_ssl_conf_ca_chain(&conf, &client_ca, NULL);
+        mbedtls_ssl_conf_authmode(&conf, strcmp(argv[6], "optional") == 0 ? MBEDTLS_SSL_VERIFY_OPTIONAL
+                                                                          : MBEDTLS_SSL_VERIFY_REQUIRED);
     }
     mbedtls_ssl_conf_sni(&conf, on_sni, NULL);
     if ((ret = mbedtls_ssl_conf_own_cert(&conf, &hosts[0].crt, &hosts[0].key)) != 0 ||
@@ -113,12 +125,19 @@ int main(int argc, char **argv)
     }
     request[ret] = '\0';
     lab_event("app.request", "text", (const char *)request, NULL);
+    /* Who the client is: only what a checked certificate says. */
+    char client[128] = "";
+    const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&ssl);
+    if (peer != NULL && mbedtls_ssl_get_verify_result(&ssl) == 0) {
+        mbedtls_x509_dn_gets(client, sizeof client, &peer->subject);
+    }
     char answer[512];
     const char *protocol = mbedtls_ssl_get_alpn_protocol(&ssl);
     if (protocol != NULL && strcmp(protocol, "hello/2") == 0) {
-        snprintf(answer, sizeof answer, "{\"hello\":\"world\",\"host\":\"%s\"}", chosen);
+        snprintf(answer, sizeof answer, "{\"hello\":\"world\",\"host\":\"%s\"%s%s%s}", chosen,
+                 client[0] ? ",\"client\":\"" : "", client, client[0] ? "\"" : "");
     } else {
-        snprintf(answer, sizeof answer, "hello world from %s", chosen);
+        snprintf(answer, sizeof answer, "hello %s from %s", client[0] ? client : "world", chosen);
     }
     ret = mbedtls_ssl_write(&ssl, (const unsigned char *)answer, strlen(answer));
     if (ret < 0) {

@@ -20,7 +20,7 @@ CONTENT = {CCS: "ChangeCipherSpec", ALERT: "Alert", HANDSHAKE: "Handshake", DATA
 MESSAGES = {1: "ClientHello", 2: "ServerHello", 4: "NewSessionTicket", 8: "EncryptedExtensions", 11: "Certificate",
             12: "ServerKeyExchange", 13: "CertificateRequest", 14: "ServerHelloDone", 15: "CertificateVerify",
             16: "ClientKeyExchange", 20: "Finished"}  # fmt: skip
-ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40: "handshake_failure",
+ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40: "handshake_failure", 41: "no_certificate",
           42: "bad_certificate", 43: "unsupported_certificate", 45: "certificate_expired", 46: "certificate_unknown",
           48: "unknown_ca", 50: "decode_error", 51: "decrypt_error", 70: "protocol_version", 80: "internal_error",
           109: "missing_extension", 112: "unrecognized_name", 116: "certificate_required",
@@ -41,6 +41,7 @@ class Reader:
         self.unread: tuple | None = None  # a record being decrypted; it stays here if that fails
         self.clear: tuple | None = None  # a record as it came, until it's known whether it is encrypted
         self.tls13 = False
+        self.retried = False  # whether the server has asked for another ClientHello
         self.found: list[dict] = []
 
     def feed(self, event: dict) -> list[dict]:
@@ -137,6 +138,10 @@ class Reader:
             fields = {"undecoded": str(e)}
         if name == "ServerHello":
             self.tls13 = fields.get("version") == "TLS 1.3"
+            if fields.get("retry"):  # on the wire, a ServerHello with a fixed random
+                name, self.retried = "HelloRetryRequest", True
+        elif name == "ClientHello" and self.retried:
+            fields["after_retry"] = True
         self.found.append({"t": t, "program": self.program, "way": way, "message": name, "encrypted": encrypted,
                            "bytes": data, "fields": fields})  # fmt: skip
 

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 # (RFC, section): the section's title, checked against the RFC's text.
 SECTIONS = {
-    (8446, "4.1.2"): "Client Hello", (8446, "4.1.3"): "Server Hello", (8446, "4.2.8"): "Key Share",
-    (8446, "4.3.1"): "Encrypted Extensions", (8446, "4.4.2"): "Certificate", (8446, "4.4.3"): "Certificate Verify",
+    (8446, "4.1.2"): "Client Hello", (8446, "4.1.3"): "Server Hello", (8446, "4.2.8"): "Key Share", (8446, "4.1.4"): "Hello Retry Request",
+    (8446, "4.3.1"): "Encrypted Extensions", (8446, "4.3.2"): "Certificate Request", (8446, "4.4.2.4"): "Receiving a Certificate Message",
+    (5246, "7.4.4"): "Certificate Request", (5246, "7.4.6"): "Client Certificate", (5246, "7.4.8"): "Certificate Verify",
+    (8446, "4.4.2"): "Certificate", (8446, "4.4.3"): "Certificate Verify",
     (8446, "4.4.4"): "Finished", (8446, "5.2"): "Record Payload Protection", (8446, "6.1"): "Closure Alerts",
-    (8446, "6.2"): "Error Alerts", (8446, "7.1"): "Key Schedule", (8446, "A.1"): "Client",
+    (8446, "6.2"): "Error Alerts", (8446, "7.1"): "Key Schedule", (8446, "A.1"): "Client", (8446, "A.2"): "Server",
     (8446, "D.4"): "Middlebox Compatibility Mode",
     (5246, "7.1"): "Change Cipher Spec Protocol", (5246, "7.2.1"): "Closure Alerts", (5246, "7.2.2"): "Error Alerts",
     (5246, "7.4.1.2"): "Client Hello", (5246, "7.4.1.3"): "Server Hello", (5246, "7.4.2"): "Server Certificate",
@@ -31,6 +33,11 @@ def about(text: str, *sections: tuple[int, str]) -> dict:
 
 
 def client_hello(f: dict, tls13: bool) -> dict:
+    if f.get("after_retry"):
+        return about(
+            f"The client tries again, now with a key for the group the server named: {f.get('key_share')}. The rest is as "
+            "before, and a server refuses a second hello that asks for something else.", (8446, "4.1.2"), (8446, "4.2.8"),
+        )  # fmt: skip
     text = "The client opens the handshake with everything it can do, and the server will choose from it."
     if "sni" in f:
         text += (
@@ -70,6 +77,15 @@ def server_hello(f: dict, tls13: bool) -> dict:
     return about(text + "\n\nThe key exchange is still to come.", (5246, "7.4.1.3"), (7301, "3.2"))
 
 
+def hello_retry_request(f: dict) -> dict:
+    return about(
+        f"The client guessed wrong: its key is of a kind that the server doesn't take. The server names one that both "
+        f"have, {f.get('key_share')}, and asks for a new ClientHello. This costs a round trip, so a client does well to "
+        "guess what its servers prefer.\n\nOn the wire this is a ServerHello with a fixed value in place of its random "
+        "one, so that network equipment sees nothing new.", (8446, "4.1.4"), (8446, "4.1.3"),
+    )  # fmt: skip
+
+
 def certificate(f: dict, tls13: bool) -> dict:
     text = (
         f"The server's certificate, and the ones that link it to a root the client may trust: {f.get('subjects')}. "
@@ -91,25 +107,49 @@ def certificate(f: dict, tls13: bool) -> dict:
     return about(text, (8446, "4.4.2") if tls13 else (5246, "7.4.2"), (5280, "6.1"))
 
 
+def client_certificate(f: dict, tls13: bool) -> dict:
+    section = (8446, "4.4.2") if tls13 else (5246, "7.4.6")
+    if not f.get("certificates"):
+        return about(
+            "The client was asked for a certificate and has none, so it sends an empty list. What happens now is up to the "
+            "server.", section,
+        )  # fmt: skip
+    seen = (
+        "It is encrypted, so an observer can't tell which device this is."
+        if tls13
+        else "In TLS 1.2 it isn't encrypted, so anyone on the path can tell which device this is, and follow it."
+    )
+    return about(
+        f"The client's own certificate: {f.get('subjects')}, issued by {f.get('issuers')}. The key is {f.get('keys')}. "
+        f"The client's signature, in a later message, proves that it holds that key.\n\n{seen}", section,
+    )  # fmt: skip
+
+
 ALERTS = {
     "close_notify": "A side says it won't send more. Without it, the other couldn't tell a finished answer from one "
     "that an attacker cut short.",
     "unrecognized_name": "The server holds no certificate for the name in the client's SNI, and refuses to go on.",
     "no_application_protocol": "The client and the server speak no application protocol in common, so ALPN fails and "
     "the handshake with it.",
-    "certificate_expired": "The client refuses the certificate: its validity period has ended.",
-    "certificate_unknown": "The client refuses the certificate, for a reason that has no alert of its own.",
-    "bad_certificate": "The client refuses the certificate. The checks before this alert say why.",
-    "unknown_ca": "The client couldn't link the certificate to a root it trusts. A bad signature, a missing "
+    "certificate_expired": "The {sender} refuses the certificate: its validity period has ended.",
+    "certificate_unknown": "The {sender} refuses the certificate, for a reason that has no alert of its own.",
+    "bad_certificate": "The {sender} refuses the certificate. The checks before this alert say why.",
+    "unknown_ca": "The {sender} couldn't link the certificate to a root it trusts. A bad signature, a missing "
     "intermediate and an unknown root all give this alert: the checks before it tell them apart.",
-    "handshake_failure": "The server found no way to go on with what the two sides can do.",
+    "certificate_required": "The server demands a certificate, and the client sent none.",
+    "no_certificate": "The server demands a certificate, and the client sent none. The right alert for this in TLS 1.3 "
+    "is certificate_required. This one is from SSL 3.0 and must not be sent any more, but Mbed TLS 4.1.2 does.",
+    "unsupported_certificate": "The {sender} refuses the certificate: it isn't of a kind that fits here, such as one "
+    "for servers that a client shows.",
+    "handshake_failure": "The server found no way to go on with what the two sides can do: no cipher, "
+    "group or certificate that suits both. The alert doesn't say which.",
     "bad_record_mac": "A record didn't decrypt, or its integrity check failed. It could be an attack, so the "
     "connection ends at once.",
 }
 
 
-def alert(name: str, f: dict, tls13: bool) -> dict:
-    text = ALERTS.get(name, f"One side tells the other of a problem: {name}.")
+def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
+    text = ALERTS.get(name, f"One side tells the other of a problem: {name}.").replace("{sender}", sender)
     if f.get("read_by_server") is False:
         text += (
             "\n\nThe server never learns this. The client sent the alert in the clear, though the server already expects "
@@ -117,6 +157,13 @@ def alert(name: str, f: dict, tls13: bool) -> dict:
             "switch to the handshake keys first if it can."
         )
         return about(text, (8446, "6.2"), (8446, "A.1"))
+    if f.get("read_by_client") is False:
+        text += (
+            "\n\nThe client never learns this. After its own Finished, a server should send with the application keys, but "
+            "Mbed TLS 4.1.2 still uses the handshake keys here. The client has moved on to the application keys, so to it "
+            "the alert is a damaged record."
+        )
+        return about(text, (8446, "6.2"), (8446, "A.2"), (8446, "4.4.2.4"))
     closing = name == "close_notify"
     if tls13:
         return about(text, (8446, "6.1" if closing else "6.2"))
@@ -126,13 +173,20 @@ def alert(name: str, f: dict, tls13: bool) -> dict:
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
     """`f` holds the message's fields."""
     if name.startswith("Alert "):
-        return alert(name.removeprefix("Alert "), f, tls13)
+        return alert(name.removeprefix("Alert "), sender, f, tls13)
     if name == "ClientHello":
         return client_hello(f, tls13)
     if name == "ServerHello":
         return server_hello(f, tls13)
+    if name == "HelloRetryRequest":
+        return hello_retry_request(f)
+    if name == "CertificateRequest":
+        text = "The server asks the client for a certificate too. Without this message, a client never sends one."
+        if f.get("authorities"):
+            text += f"\n\nIt names the CAs it accepts, {f['authorities']}, so that a client with several can choose."
+        return about(text, (8446, "4.3.2") if tls13 else (5246, "7.4.4"))
     if name == "Certificate":
-        return certificate(f, tls13)
+        return certificate(f, tls13) if sender == "server" else client_certificate(f, tls13)
     if name == "ChangeCipherSpec":
         if tls13:
             return about(
@@ -149,10 +203,10 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
         return about(text, (8446, "4.3.1"), (7301, "3.2"))
     if name == "CertificateVerify":
         return about(
-            "The server signs the handshake so far with its certificate's private key. That proves it holds the key, and "
+            f"The {sender} signs the handshake so far with its certificate's private key. That proves it holds the key, and "
             "isn't just showing someone else's certificate. As the signature covers this handshake's fresh random "
             f"values, an old one can't be used again.\n\nThe signature is {f.get('signature_algorithm')}: its first part "
-            "follows the kind of the certificate's key.", (8446, "4.4.3"),
+            "follows the kind of the certificate's key.", (8446, "4.4.3") if tls13 else (5246, "7.4.8"),
         )  # fmt: skip
     if name == "ServerKeyExchange":
         return about(
@@ -198,27 +252,33 @@ ISSUERS = {
 
 
 def certificate_issuer(e: dict) -> dict:
+    checker = e["program"]
+    peer = "server" if checker == "client" else "client"
     if not e["candidate"]:
         return about(
-            f"{e['subject']} says {e['issuer']} issued it, but no such certificate is among those the client trusts, or "
-            "those the server sent. So the chain ends without reaching a trusted root.", (5280, "6.1"),
+            f"{e['subject']} says {e['issuer']} issued it, but no such certificate is among those the {checker} trusts, or "
+            f"those the {peer} sent. So the chain ends without reaching a trusted root.", (5280, "6.1"),
         )  # fmt: skip
-    where = "is one the client trusts" if e["source"] == "trusted" else "was sent by the server"
+    where = f"is one the {checker} trusts" if e["source"] == "trusted" else f"was sent by the {peer}"
     return about(
-        f"The client looks for the certificate that issued {e['subject']}, which should be {e['issuer']}. It tries "
+        f"The {checker} looks for the certificate that issued {e['subject']}, which should be {e['issuer']}. It tries "
         f"{e['candidate']}, which {where}.\n\n{ISSUERS.get(e['result'], e['result'])}",
         (5280, "6.1.3"), (5280, "4.2.1.9"),
     )  # fmt: skip
 
 
 def certificate_checked(e: dict) -> dict:
-    flags = e["flags"]
-    place = {0: "the server's own certificate"}.get(e["depth"], f"{e['depth']} above the server's certificate")
+    flags, checker = e["flags"], e["program"]
+    peer = "server" if checker == "client" else "client"
+    place = {0: f"the {peer}'s own certificate"}.get(e["depth"], f"{e['depth']} above the {peer}'s certificate")
     if not flags:
-        text = f"The client accepts {e['subject']} ({place}): signed by the next one, or trusted itself, and valid now."
-        if e["depth"] == 0:
+        text = (
+            f"The {checker} accepts {e['subject']} ({place}): signed by the next one, or trusted itself, and valid now."
+        )
+        if e["depth"] == 0 and checker == "client":
             text += " It is also for the host the client asked for."
-        return about(text, (5280, "6.1.3"), *([(9525, "6")] if e["depth"] == 0 else []))
+            return about(text, (5280, "6.1.3"), (9525, "6"))
+        return about(text, (5280, "6.1.3"))
     reasons, sections = [], [(5280, "6.1.3")]
     if flags & 0x01:
         reasons.append("its validity period has ended")
@@ -233,22 +293,32 @@ def certificate_checked(e: dict) -> dict:
         reasons.append(
             "it isn't linked to a trusted root by good signatures (the steps before this say where it broke)"
         )
-    if flags & 0x1000:
-        reasons.append("it isn't meant for servers")
-        sections.append((5280, "4.2.1.12"))
     return about(
-        f"The client refuses {e['subject']} ({place}): {', and '.join(reasons) or e['problems'].strip()}.",
+        f"The {checker} finds a problem with {e['subject']} ({place}): "
+        f"{', and '.join(reasons) or e['problems'].strip()}."
+        + (
+            " A server that only asks for a certificate goes on, but knows no more about the client."
+            if peer == "client"
+            else ""
+        ),
         *dict.fromkeys(sections),
     )
 
 
-def event(e: dict, tls13: bool) -> dict | None:
-    """What one of the programs' own events means, or None."""
+def event(e: dict, tls13: bool, certificate_asked: bool = False) -> dict | None:
+    """What one of the programs' own events means, or None. `certificate_asked`
+    is whether the server asked the client for one."""
     kind = e["event"]
     if kind == "cert.issuer":
         return certificate_issuer(e)
     if kind == "cert.checked":
         return certificate_checked(e)
+    if kind == "cert.unfit":
+        return about(
+            f"The {e['program']} finds that the certificate isn't meant for this, though a CA it trusts issued it: "
+            f"{e['problems'].strip()} Otherwise, whoever has a certificate of one kind could pose as the other.",
+            (5280, "4.2.1.12"),
+        )
     if kind == "tls.sni":
         text = (
             f"The client asked for {e['asked']}, and the server has a certificate for it: that is the one it will send."
@@ -258,7 +328,14 @@ def event(e: dict, tls13: bool) -> dict | None:
         return about(text, (6066, "3"))
     if kind == "tls.connected":
         protocol = f", and they will speak {e['alpn']}" if e["alpn"] else ""
-        return about(f"For this side, the handshake is done: {e['version']} with {e['cipher_suite']}{protocol}.")
+        text = f"For this side, the handshake is done: {e['version']} with {e['cipher_suite']}{protocol}."
+        if tls13 and certificate_asked and e["program"] == "client":
+            text += (
+                "\n\nBut the server hasn't told yet whether it accepts the client's certificate. A TLS 1.3 client should "
+                "take its first answer as the sign of that."
+            )
+            return about(text, (8446, "4.4.2.4"))
+        return about(text)
     if kind == "tls.secret":
         return about(
             f"{e['name']}, one of the secrets the encryption keys are made from. Never show one in real use: the lab "
@@ -268,6 +345,11 @@ def event(e: dict, tls13: bool) -> dict | None:
         return about("The server has decrypted the request, and answers it in the protocol ALPN chose.")
     if kind == "app.answer":
         return about("The client has decrypted the answer. The transaction is done, and what's left is to close it.")
+    if kind == "lab.failed" and e["code"] == "-0x7280":
+        return about(
+            "The other side closed the connection without an alert, so this side can't tell why. An attacker who cuts the "
+            "connection looks the same."
+        )
     if kind == "lab.failed":
         return about(
             f"This side gives up, with Mbed TLS's error {e['code']}: {e['error']}. It is only what this side knows: the "

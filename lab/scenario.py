@@ -1,0 +1,206 @@
+"""A setup: everything the learner chooses for a run (CFG-1 to CFG-7). The
+web application, the command line and the setup files all use the choices
+below, and nothing else is accepted: a file from someone else is data, and
+can't ask for anything that the page doesn't offer (SEC-3)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from certificates import BROKEN, KEYS, NAMES
+from certificates import CLIENT as CLIENT_CERTIFICATES
+
+
+@dataclass(frozen=True)
+class Choice:
+    title: str
+    about: str
+    options: dict[str, str]  # value: what the page calls it; the first is the default
+
+
+def protocols(*others: str) -> dict[str, str]:
+    values = ("hello/2,hello/1", "hello/1,hello/2", "hello/2", "hello/1", *others)
+    return {v: v.replace(",", ", then ") for v in values}
+
+
+# Each kind of cipher, as the numbers of its suites: TLS 1.3's, then 1.2's with
+# ECDSA and with RSA.
+SUITES = {"aes128": (0x1301, 0xC02B, 0xC02F), "aes256": (0x1302, 0xC02C, 0xC030), "chacha20": (0x1303, 0xCCA9, 0xCCA8)}
+CIPHERS = {
+    "": "all that Mbed TLS has",
+    "aes128": "AES-128-GCM only",
+    "aes256": "AES-256-GCM only",
+    "chacha20": "ChaCha20-Poly1305 only",
+}
+GROUPS = {"x25519": 0x001D, "secp256r1": 0x0017, "secp384r1": 0x0018}
+
+
+def groups(*values: str) -> dict[str, str]:
+    return {"": "all that Mbed TLS has, x25519 first", **{v: v.replace(",", ", then ") for v in values}}
+
+
+CLIENT = {
+    "sni": Choice(
+        "Host name (SNI)",
+        "The host the client asks for, in its first message. The server picks the certificate by it.",
+        {"api.example": "api.example", "shop.example": "shop.example",
+         "other.example": "other.example, which the server doesn't have"},
+    ),
+    "alpn": Choice(
+        "Protocols it offers (ALPN)",
+        "What the client can speak once the connection is up. hello/1 answers in text, hello/2 in JSON.",
+        {**protocols(), "hello/9": "hello/9, which the server doesn't speak"},
+    ),
+    "ciphers": Choice(
+        "Ciphers it offers",
+        "What encrypts the connection once the keys are agreed. In TLS 1.3 this server takes the client's favourite, "
+        "in 1.2 its own.",
+        CIPHERS,
+    ),
+    "groups": Choice(
+        "Groups it offers",
+        "The kinds of key exchange, the favourite first. In TLS 1.3 the client sends a key of the first one at once, "
+        "as a guess at what the server takes.",
+        groups("x25519,secp256r1", "secp256r1,x25519", "secp256r1", "secp384r1"),
+    ),
+    "client_cert": Choice(
+        "Its own certificate",
+        "What the client shows if the server asks who it is. Devices often prove themselves so, instead of with a "
+        "password.",
+        {"": "none", **CLIENT_CERTIFICATES},
+    ),
+}  # fmt: skip
+SERVER = {
+    "server_alpn": Choice(
+        "Protocols it speaks (ALPN)",
+        "The server takes the first of its own that the client offers too: its order decides, not the client's.",
+        protocols(),
+    ),
+    "client_auth": Choice(
+        "The client's certificate",
+        "With one, the server knows who the client is before it reads a request: mutual TLS.",
+        {
+            "": "doesn't ask for one",
+            "optional": "asks, and goes on without a good one",
+            "required": "demands a good one",
+        },
+    ),
+    "server_ciphers": Choice("Ciphers it takes", "With none in common, the handshake fails.", CIPHERS),
+    "server_groups": Choice(
+        "Groups it takes",
+        "If the client's guess isn't one of them, a TLS 1.3 server asks it to try again with another.",
+        groups("x25519,secp256r1", "secp256r1", "secp384r1"),
+    ),
+}
+CERTIFICATES = {
+    "names": Choice(
+        "Names",
+        "The client accepts a certificate only if it names the host that the client asked for.",
+        NAMES,
+    ),
+    "key": Choice(
+        "The server's key",
+        "The server signs the handshake with it, to prove who it is. RSA keys and signatures are several times larger.",
+        KEYS,
+    ),
+    "intermediates": Choice(
+        "Intermediates",
+        "CAs between the root, whose key can so be kept offline, and the server. The server sends their certificates.",
+        {"1": "one", "0": "none: the root signs the server's certificate", "2": "two"},
+    ),
+    "ca_key": Choice(
+        "The CAs' keys",
+        "What the root and the intermediates sign certificates with. It needn't be of the same kind as the server's.",
+        KEYS,
+    ),
+    "broken": Choice(
+        "Mistake",
+        "With any of these, the handshake should fail. The diagram shows which check failed, if the client got to one.",
+        {"": "none", **BROKEN},
+    ),
+}
+BOTH = {
+    "tls": Choice(
+        "TLS version",
+        "TLS 1.3 needs one round trip less than 1.2, and encrypts the certificate.",
+        {"1.3": "TLS 1.3", "1.2": "TLS 1.2"},
+    ),
+}
+CHOICES = CLIENT | SERVER | CERTIFICATES | BOTH
+DEFAULTS = {name: next(iter(choice.options)) for name, choice in CHOICES.items()}
+
+# Where to start: (title, what to look for, what differs from the defaults).
+PRESETS = [
+    ("A handshake that works", "Every message, and the client's checks of the certificate.", {}),
+    ("Another host, another certificate", "The server picks shop.example's certificate by the SNI.",
+     {"sni": "shop.example"}),
+    ("A host nobody serves", "The server refuses the name, before it sends any certificate.", {"sni": "other.example"}),
+    ("The server's order decides", "The client prefers hello/2, the server hello/1.",
+     {"server_alpn": "hello/1,hello/2"}),
+    ("No protocol in common", "ALPN fails, and the handshake with it.", {"alpn": "hello/9"}),
+    ("A wrong guess", "The client sends an x25519 key, but the server wants secp256r1: one more round trip.",
+     {"server_groups": "secp256r1"}),
+    ("No cipher in common", "The client offers only AES-128, and the server takes only ChaCha20.",
+     {"ciphers": "aes128", "server_ciphers": "chacha20"}),
+    ("A forged certificate", "The signature doesn't verify. The server never learns why the client left.",
+     {"broken": "bad-signature"}),
+    ("A forgotten intermediate", "An easy mistake to make on a real server: the chain has a gap.",
+     {"broken": "missing-intermediate"}),
+    ("One certificate for every host", "*.example covers shop.example too, so both hosts get the same certificate.",
+     {"sni": "shop.example", "names": "wildcard"}),
+    ("A longer chain, in RSA", "Two intermediates to check, and a Certificate message several times larger.",
+     {"key": "rsa3072", "ca_key": "rsa3072", "intermediates": "2"}),
+    ("The client proves itself too", "Mutual TLS: the server asks, and the client shows a certificate and signs.",
+     {"client_auth": "required", "client_cert": "good"}),
+    ("A client without a certificate", "The server demands one. In TLS 1.3 the client believes it is connected, and then isn't.",
+     {"client_auth": "required"}),
+    ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
+     {"tls": "1.2"}),
+]  # fmt: skip
+
+KIND, VERSION = "tls-handshake-lab setup", 1
+MOST_BYTES = 10_000  # of a setup file, or of a form
+
+
+def checked(given: dict) -> dict[str, str]:
+    """A whole setup: what is given, and the defaults for the rest. Raises
+    ValueError, with a text for the learner, for anything else."""
+    for name, value in given.items():
+        if name not in CHOICES:
+            raise ValueError(f"The lab has no choice called {name!r}.")
+        if not isinstance(value, str) or value not in CHOICES[name].options:
+            raise ValueError(f"{value!r} isn't one of the lab's choices for {name!r}.")
+    setup = DEFAULTS | given
+    if setup["broken"] == "missing-intermediate" and setup["intermediates"] == "0":
+        raise ValueError("There is no intermediate to forget: choose one or two, or another mistake.")
+    return setup
+
+
+def dump(setup: dict[str, str]) -> str:
+    """The setup as a file: every choice, so that it means the same later."""
+    return json.dumps({"kind": KIND, "version": VERSION, "setup": setup}, indent=2) + "\n"
+
+
+def load(data: bytes) -> dict[str, str]:
+    """The setup in a file. A choice it doesn't name has its default, so that
+    a file from before the choice existed still opens."""
+
+    def once(pairs: list[tuple[str, object]]) -> dict:
+        if len({key for key, _ in pairs}) < len(pairs):
+            raise ValueError("The file names something twice.")
+        return dict(pairs)
+
+    if len(data) > MOST_BYTES:
+        raise ValueError("The file is too long for a setup.")
+    try:
+        found = json.loads(data.decode("utf-8"), object_pairs_hook=once)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError("The file isn't JSON.") from None
+    if not isinstance(found, dict) or found.get("kind") != KIND or not isinstance(found.get("setup"), dict):
+        raise ValueError("The file isn't a setup of this lab.")
+    if found.get("version") != VERSION or type(found["version"]) is not int:
+        raise ValueError(f"The file is of another version than {VERSION}, which this lab reads.")
+    if set(found) != {"kind", "version", "setup"}:
+        raise ValueError("The file has something besides a setup.")
+    return checked(found["setup"])

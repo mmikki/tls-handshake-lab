@@ -153,10 +153,39 @@ def test_the_certificate_choices_reach_the_run(lab, monkeypatch):
     asked = []
     monkeypatch.setattr(web, "run", lambda *a: asked.append(a) or (None, []))
     start(lab, {"key": "rsa3072", "ca_key": "p384", "intermediates": "2", "names": "both", "broken": "expired"})
-    assert asked[0][-1] == web.Certificates("rsa3072", "p384", 2, "both", "expired")
+    assert asked[0][0] == web.DEFAULTS | {
+        "key": "rsa3072", "ca_key": "p384", "intermediates": "2", "names": "both", "broken": "expired"
+    }  # fmt: skip
 
 
 def test_choices_that_do_not_fit_together_are_explained(lab, no_runs):
     answer, text = start(lab, {"intermediates": "0", "broken": "missing-intermediate"})
     assert answer.status == 400 and "There is no intermediate to forget" in text
-    assert "broken=missing-intermediate" in text  # the way back keeps the setup
+
+
+def upload(lab, content, name="setup.json", **headers):
+    body = (
+        b'--XX\r\nContent-Disposition: form-data; name="file"; filename="' + name.encode() + b'"\r\n'
+        b"Content-Type: application/json\r\n\r\n" + content + b"\r\n--XX--\r\n"
+    )
+    headers = {"Origin": f"http://localhost:{lab.server_port}", **headers}
+    return ask(lab, "POST", "/open", body, Content_Type="multipart/form-data; boundary=XX", **headers)
+
+
+def test_a_setup_is_saved_and_opened_again(lab):
+    setup = web.DEFAULTS | {"sni": "shop.example", "broken": "expired", "key": "p384"}
+    answer, text = ask(lab, "GET", "/setup.json" + web.query(setup))
+    assert answer.headers["Content-Disposition"].startswith("attachment")
+    assert web.load(text.encode()) == setup
+    answer, _ = upload(lab, text.encode())
+    assert (answer.status, answer.headers["Location"]) == (303, "/" + web.query(setup))
+
+
+@pytest.mark.parametrize("content", [b"", b"not JSON", b"<script>", b'{"kind": "x"}', b"x" * 20_000])
+def test_a_file_that_is_no_setup_is_refused(lab, content):
+    answer, text = upload(lab, content)
+    assert answer.status == 400 and "<script>" not in text
+
+
+def test_another_site_cannot_open_a_file_either(lab):
+    assert upload(lab, web.dump(web.DEFAULTS).encode(), Origin="https://evil.example")[0].status == 403
