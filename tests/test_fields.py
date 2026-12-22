@@ -4,10 +4,9 @@ damaged bytes."""
 import re
 
 import pytest
-from conftest import BOTH, each_version, find
+from conftest import BOTH, each_version, find, run
 from fields import GROUPS, SUITES, decode
 from messages import Reader, messages
-from run import run
 
 
 @pytest.fixture(scope="module", params=["1.3", "1.2"])

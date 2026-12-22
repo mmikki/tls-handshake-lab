@@ -4,11 +4,10 @@ order it happened."""
 import json
 
 import pytest
-from certificates import BROKEN, Certificates
-from conftest import BOTH, each_version
+from certificates import BROKEN, CLIENT
+from conftest import BOTH, each_version, run
 from messages import messages
 from report import for_the_lab, sequence, write_report
-from run import run
 
 
 def arrows(directory):
@@ -17,9 +16,13 @@ def arrows(directory):
 
 
 @each_version
-@pytest.mark.parametrize("broken", [None, "bad-signature"])
-def test_every_message_sent_is_one_arrow_in_order(tls, broken):
-    directory, timeline = run("api.example", BOTH, BOTH, tls, Certificates(broken=broken))
+@pytest.mark.parametrize("choices", [
+    {}, {"broken": "bad-signature"}, {"server_groups": "secp256r1"},
+    {"client_auth": "required", "client_cert": "good"}, {"client_auth": "required", "client_cert": "expired"},
+    {"client_auth": "required"},
+], ids=str)  # fmt: skip
+def test_every_message_sent_is_one_arrow_in_order(tls, choices):
+    directory, timeline = run(tls=tls, **choices)
     model, drawn = arrows(directory)
     sent = sorted(
         (m for p in ("client", "server") for m in messages(timeline, p) if m["way"] == "sent"), key=lambda m: m["t"]
@@ -34,7 +37,7 @@ def test_every_message_sent_is_one_arrow_in_order(tls, broken):
 
 
 def test_an_alert_the_server_cannot_read_says_so():
-    directory, _ = run("api.example", BOTH, BOTH, "1.3", Certificates(broken="bad-signature"))
+    directory, _ = run("api.example", BOTH, BOTH, "1.3", broken="bad-signature")
     model, drawn = arrows(directory)
     alerts = [(s["source"], s["label"], s["style"]) for s in drawn if s["label"].startswith("Alert")]
     assert alerts == [
@@ -62,25 +65,40 @@ def test_a_run_that_said_nothing_still_has_a_report(tmp_path):
     assert json.dumps("failed") in page.read_text()
 
 
-STORY = ("cert.issuer", "cert.checked", "tls.sni", "tls.connected", "app.request", "app.answer", "lab.failed")
+STORY = (
+    "cert.issuer",
+    "cert.checked",
+    "cert.unfit",
+    "tls.sni",
+    "tls.connected",
+    "app.request",
+    "app.answer",
+    "lab.failed",
+)
 
 
 def runs():
     for tls in ("1.3", "1.2"):
         yield pytest.param({"tls": tls}, id=tls)
-        yield pytest.param({"tls": tls, "sni": "unknown.example"}, id=f"{tls}-unknown-name")
-        yield pytest.param({"tls": tls, "client_alpn": "other/1"}, id=f"{tls}-no-protocol")
+        yield pytest.param({"tls": tls, "sni": "other.example"}, id=f"{tls}-unknown-name")
+        yield pytest.param({"tls": tls, "alpn": "hello/9"}, id=f"{tls}-no-protocol")
+        yield pytest.param({"tls": tls, "server_groups": "secp256r1"}, id=f"{tls}-other-group")
+        yield pytest.param({"tls": tls, "ciphers": "aes128", "server_ciphers": "chacha20"}, id=f"{tls}-no-cipher")
+        yield pytest.param({"tls": tls, "groups": "secp256r1", "server_groups": "secp384r1"}, id=f"{tls}-no-group")
+        for auth in ("optional", "required"):
+            for own in ("", *CLIENT):
+                choices = {"tls": tls, "client_auth": auth, "client_cert": own}
+                yield pytest.param(choices, id=f"{tls}-{auth}-{own or 'none'}")
         for names in ("both", "wildcard"):
-            yield pytest.param({"tls": tls, "certificates": Certificates("rsa2048", names=names)}, id=f"{tls}-{names}")
+            yield pytest.param({"tls": tls, "key": "rsa2048", "names": names}, id=f"{tls}-{names}")
         for broken in BROKEN:
-            yield pytest.param({"tls": tls, "certificates": Certificates(broken=broken)}, id=f"{tls}-{broken}")
+            yield pytest.param({"tls": tls, "broken": broken}, id=f"{tls}-{broken}")
 
 
 @pytest.mark.parametrize("choices", list(runs()))
 def test_every_step_of_the_story_is_explained(choices):
     """VIS-2: each message, decision and check says what it does, and why."""
-    given = {"sni": "api.example", "client_alpn": BOTH, "server_alpn": BOTH, **choices}
-    directory, _ = run(**given)
+    directory, _ = run(**choices)
     model, drawn = arrows(directory)
     notes = [s for s in model["steps"] if s["kind"] == "note" and s["record"]["attributes"].get("event") in STORY]
     assert drawn and notes
@@ -98,7 +116,7 @@ def test_every_step_of_the_story_is_explained(choices):
 
 def test_the_checks_are_shown_from_the_start():
     """VIS-3: the check that failed is in the diagram, before its alert."""
-    directory, _ = run("api.example", BOTH, BOTH, "1.3", Certificates(broken="bad-signature"))
+    directory, _ = run("api.example", BOTH, BOTH, "1.3", broken="bad-signature")
     page = (directory / "handshake.html").read_text()
     model = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))
     shown = [(s["label"], s["detail"], s["style"]) for s in model["steps"] if s["group"] == ""]
@@ -109,3 +127,11 @@ def test_the_checks_are_shown_from_the_start():
     assert "who issued api.example?" in page
     assert [p["role"] for p in model["participants"]] == ["TLS client", "TLS server"]
     assert "This page shows secrets on purpose" in page  # SEC-2
+
+
+def test_an_alert_the_client_cannot_read_says_so():
+    directory, _ = run(client_auth="required", client_cert="expired")
+    _, drawn = arrows(directory)
+    refused = next(s for s in drawn if s["label"] == "Alert certificate_expired")
+    assert refused["source"] == "server" and "read_by_client=False" in refused["detail"]
+    assert "The client never learns this" in " ".join(refused["about"]["text"])

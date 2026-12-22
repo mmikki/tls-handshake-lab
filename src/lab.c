@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -167,6 +168,24 @@ void lab_observe_ssl(mbedtls_ssl_context *ssl)
     mbedtls_ssl_set_export_keys_cb(ssl, on_key, NULL);
 }
 
+/* The checks of what a certificate is for come after the verify callback. */
+static void late_problems(const mbedtls_ssl_context *ssl)
+{
+    uint32_t flags = mbedtls_ssl_get_verify_result(ssl);
+    if (flags == (uint32_t)-1) {
+        return; /* no certificate was checked */
+    }
+    flags &= MBEDTLS_X509_BADCERT_KEY_USAGE | MBEDTLS_X509_BADCERT_EXT_KEY_USAGE | MBEDTLS_X509_BADCERT_BAD_KEY;
+    if (flags != 0) {
+        char why[512] = "";
+        mbedtls_x509_crt_verify_info(why, sizeof why, "", flags);
+        begin("cert.unfit");
+        fprintf(stderr, ",\"flags\":%lu", (unsigned long)flags);
+        field("problems", why, strlen(why));
+        end();
+    }
+}
+
 int lab_handshake(mbedtls_ssl_context *ssl)
 {
     while (!mbedtls_ssl_is_handshake_over(ssl)) {
@@ -179,9 +198,11 @@ int lab_handshake(mbedtls_ssl_context *ssl)
             end();
         }
         if (ret != 0 && ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            late_problems(ssl);
             return ret;
         }
     }
+    late_problems(ssl);
     const char *alpn = mbedtls_ssl_get_alpn_protocol(ssl);
     lab_event("tls.connected", "version", mbedtls_ssl_get_version(ssl), "cipher_suite",
               mbedtls_ssl_get_ciphersuite(ssl), "alpn", alpn != NULL ? alpn : "", NULL);
@@ -201,6 +222,50 @@ int lab_set_version(mbedtls_ssl_config *conf, const char *version)
     }
     mbedtls_ssl_conf_min_tls_version(conf, v);
     mbedtls_ssl_conf_max_tls_version(conf, v);
+    return 0;
+}
+
+#define MAX_IDS 16
+
+/* Reads "4865,4867" into ids, and 0 after the last. */
+static int numbers(const char *text, uint16_t ids[MAX_IDS + 1])
+{
+    size_t n = 0;
+    for (;;) {
+        char *after;
+        unsigned long id = strtoul(text, &after, 10);
+        if (after == text || id == 0 || id > 0xFFFF || n == MAX_IDS || (*after != ',' && *after != '\0')) {
+            fprintf(stderr, "suites and groups are numbers with commas between\n");
+            return -1;
+        }
+        ids[n++] = (uint16_t)id;
+        if (*after == '\0') {
+            ids[n] = 0;
+            return 0;
+        }
+        text = after + 1;
+    }
+}
+
+int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, const char *groups)
+{
+    static uint16_t suite_ids[MAX_IDS + 1], group_ids[MAX_IDS + 1];
+    static int wide[MAX_IDS + 1]; /* as mbedtls_ssl_conf_ciphersuites wants them */
+    if (strcmp(suites, "-") != 0) {
+        if (numbers(suites, suite_ids) != 0) {
+            return -1;
+        }
+        for (size_t i = 0; i <= MAX_IDS; i++) {
+            wide[i] = suite_ids[i];
+        }
+        mbedtls_ssl_conf_ciphersuites(conf, wide);
+    }
+    if (strcmp(groups, "-") != 0) {
+        if (numbers(groups, group_ids) != 0) {
+            return -1;
+        }
+        mbedtls_ssl_conf_groups(conf, group_ids);
+    }
     return 0;
 }
 

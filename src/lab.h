@@ -19,11 +19,18 @@ void lab_event(const char *event, ...);
 void lab_observe_conf(mbedtls_ssl_config *conf, int debug_level);
 void lab_observe_ssl(mbedtls_ssl_context *ssl);
 
-/* Runs the handshake a step at a time, with an event for each state. */
+/* Runs the handshake a step at a time, with an event for each state, and one
+ * for what Mbed TLS found wrong with the peer's certificate after the checks
+ * that lab_observe_conf reports. */
 int lab_handshake(mbedtls_ssl_context *ssl);
 
 /* "1.2" or "1.3": the only version this side takes. */
 int lab_set_version(mbedtls_ssl_config *conf, const char *version);
+
+/* The cipher suites and the groups this side takes, as numbers of the TLS
+ * registries with commas between, in order; "-" leaves Mbed TLS's own list.
+ * The lists must live as long as conf does, so they can be set once. */
+int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, const char *groups);
 
 /* "a,b" to a NULL-terminated list, which points into text. */
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1]);

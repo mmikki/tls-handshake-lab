@@ -27,7 +27,7 @@ except ImportError:
 PEER = {"client": "server", "server": "client"}
 # What the diagram shows beside a message. The rest is a click away.
 SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "signature_algorithm", "subjects",
-         "alert_level", "undecoded")  # fmt: skip
+         "authorities", "alert_level", "undecoded")  # fmt: skip
 
 
 # The diagram's words for a handshake, in place of those for a device under test.
@@ -82,6 +82,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "cert.checked":
         good = not e["flags"]
         return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", e["problems"].strip(), good
+    if kind == "cert.unfit":
+        return "certificate not fit for this", e["problems"].strip(), False
     if kind == "tls.sni":
         good = bool(e["chosen"])
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
@@ -115,21 +117,24 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
     steps = [(m["t"], m["program"], message_event(m)) for m in told]
     for m, (_, program, event) in zip(told, steps, strict=True):
         if m["message"] == "unreadable record":
-            # It is one that the other side sent, so it isn't an arrow of its own.
-            sent = next(
-                (s for o, s in zip(told, steps, strict=True)
-                 if o["way"] == "sent" and o["program"] == PEER[program] and o["bytes"] == m["bytes"]), None
-            )  # fmt: skip
-            if sent is not None:
-                event["message"] = sent[2]["message"]
-                sent[2][f"read_by_{program}"] = False
+            # It is one that the other side sent, so it isn't an arrow of its
+            # own. One sent in the clear has the same bytes; of one sent with
+            # other keys, only the peer's last alert before it can be meant.
+            earlier = [(o, s) for o, s in zip(told, steps, strict=True)
+                       if o["way"] == "sent" and o["program"] == PEER[program] and o["t"] <= m["t"]]  # fmt: skip
+            same = [s for o, s in earlier if o["bytes"] == m["bytes"]]
+            alerts = [s for o, s in earlier if o["encrypted"] and o["message"].startswith("Alert ")]
+            if found := same or alerts[-1:]:
+                event["message"] = found[0][2]["message"]
+                found[0][2][f"read_by_{program}"] = False
     for m, (_, program, event) in zip(told, steps, strict=True):
         event["about"] = explain.message(event["message"], sender(m, program), {**m["fields"], **event}, tls13)
+    asked = any(m["message"] == "CertificateRequest" for m in told)
     for e in timeline:
         if e["event"] != "mbedtls.debug" and "t" in e:
             level = "error" if e["event"] == "lab.failed" else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program")}
-            steps.append((e["t"], e["program"], {"level": level, **fields, "about": explain.event(e, tls13)}))
+            steps.append((e["t"], e["program"], {"level": level, **fields, "about": explain.event(e, tls13, asked)}))
     for _, _, event in steps:
         if event["about"] is None:
             del event["about"]

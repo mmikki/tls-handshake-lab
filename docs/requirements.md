@@ -78,14 +78,14 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | CFG-1 | M | The learner sets up a scenario in a web application, in the browser, without editing files. Each choice shows a short explanation of what it does in TLS. | partial: the host name, ALPN, the TLS version and the certificates (`lab/web.py`, `tests/test_web.py`) |
-| CFG-2 | M | **Certificates:** a root CA, optionally intermediates, a server certificate and optionally a client certificate. For each: the key type and size (ECDSA P-256 and P-384, RSA 2048 and 3072), the subject, the subject alternative names, the validity period, and the key usages and extended key usages. | partial: the kinds of key, the names, and up to two intermediates (`lab/certificates.py`, `tests/test_run.py`); not the subject, a validity period of one's own, or a client certificate |
+| CFG-2 | M | **Certificates:** a root CA, optionally intermediates, a server certificate and optionally a client certificate. For each: the key type and size (ECDSA P-256 and P-384, RSA 2048 and 3072), the subject, the subject alternative names, the validity period, and the key usages and extended key usages. | partial: the kinds of key, the names, up to two intermediates and a client certificate (`lab/certificates.py`, `tests/test_run.py`); not the subject or a validity period of one's own |
 | CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | partial: each is a choice in the web application and on the command line; the client's check of a wrong usage can't be shown yet |
-| CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | partial: the TLS version and the ALPN order |
-| CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | partial: the TLS version, the SNI and the ALPN offer |
-| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | partial: ten, for LES-1 to LES-4 and the start of LES-6 (`tests/test_web.py`) |
-| CFG-7 | M | A scenario is saved as one readable file (YAML or JSON) that can be shared, put in git, and run without the web application (RUN-4). | planned |
+| CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | partial: the TLS version, the ciphers, the groups, the ALPN order, and whether it asks for a client certificate; not which CAs it trusts for one, or other hosts |
+| CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | partial: the TLS version, the ciphers, the groups, the SNI, the ALPN offer and its certificate; not the CAs it trusts, no SNI, or not checking the name |
+| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | partial: fourteen (`lab/scenario.py`, `tests/test_web.py`) |
+| CFG-7 | M | A scenario is saved as one readable file (YAML or JSON) that can be shared, put in git, and run without the web application (RUN-4). | done: JSON, checked against the lab's choices (`lab/scenario.py`, `tests/test_scenario.py`) |
 | CFG-8 | S | The web application warns about a setup that can't work before running it, such as no cipher suite in common, but still lets the learner run it to see the failure. | planned |
-| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | planned |
+| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | partial: HelloRetryRequest (`tests/test_run.py`) |
 
 ### 4.2 Running it (the containers)
 
@@ -94,7 +94,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | RUN-1 | M | A run starts a server and a client, each in its own Podman container, on a network of their own with no route outside. The server is a small C program, and so is the client, both on the instrumented Mbed TLS. | partial: both run, on the patched Mbed TLS, with no route outside |
 | RUN-2 | M | **The hello world exchange:** after the handshake, the client sends a request and the server answers it, in the application protocol that ALPN chose: for example `hello/1` answers a line of text and `hello/2` a JSON object. With no ALPN, the server falls back to one of them, or refuses as the scenario says. The answer names the virtual host that SNI chose. So the learner sees what the two extensions are for, not only that they were sent. | partial: SNI and ALPN are done; no ALPN at all is not tested |
 | RUN-3 | M | A run ends by itself, successfully or with the failure recorded (an alert, a verification error, a timeout), and the containers are removed. Nothing from a run affects the next one. | partial: alerts are recorded and tested; a timeout is not |
-| RUN-4 | M | A run can be started from the command line with a scenario file, without the web application, and gives the same records and report. | planned |
+| RUN-4 | M | A run can be started from the command line with a scenario file, without the web application, and gives the same records and report. | done: `lab/run.py --setup FILE` (`tests/test_scenario.py`) |
 | RUN-5 | S | A run also saves a packet capture (pcap) and the session's keys in the `SSLKEYLOGFILE` format, so the same run can be opened in Wireshark and decrypted. | planned |
 | RUN-6 | S | The certificates and keys are made fresh for each run, by a tool in the containers (Mbed TLS's own programs, or Python's `cryptography`), and are written to the run's records. | partial: made for each run, on the host |
 
@@ -131,13 +131,13 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| LES-1 | M | **A TLS 1.3 handshake, the happy path,** with a server certificate from an intermediate. | planned |
-| LES-2 | M | **SNI picks the certificate:** one server, two names, two certificates; and a name it doesn't serve. | planned |
-| LES-3 | M | **ALPN picks the protocol:** the client's offer and the server's preference decide the hello world protocol; and no protocol in common (`no_application_protocol`). | planned |
-| LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | planned |
-| LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | planned |
+| LES-1 | M | **A TLS 1.3 handshake, the happy path,** with a server certificate from an intermediate. | done: a lesson on the page (`lab/scenario.py`) |
+| LES-2 | M | **SNI picks the certificate:** one server, two names, two certificates; and a name it doesn't serve. | done: three lessons on the page |
+| LES-3 | M | **ALPN picks the protocol:** the client's offer and the server's preference decide the hello world protocol; and no protocol in common (`no_application_protocol`). | done: two lessons on the page |
+| LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | partial: two lessons on the page, and the rest as choices; the client's check of a wrong usage can't be shown yet |
+| LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | done: two lessons on the page, and the untrusted one as a choice (`tests/test_run.py`) |
 | LES-6 | S | **TLS 1.2 and TLS 1.3 compared:** the same setup in both, side by side (VIS-6). | planned |
-| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | planned |
+| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | partial: HelloRetryRequest, as a lesson |
 
 ## 5. Security
 
@@ -145,7 +145,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 |---|---|---|---|
 | SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | done: it listens on 127.0.0.1, and refuses runs asked for by another site or under another host name (`tests/test_web.py`); the containers have no route outside |
 | SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | done: said by the web application, the README and each report, and in the image's name (`tests/test_web.py`, `tests/test_report.py`) |
-| SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | planned |
+| SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | done: only the lab's own choices are accepted, and a run checks them again (`tests/test_scenario.py`) |
 | SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | partial: rootless, no capabilities, read-only |
 
 ## 6. Quality

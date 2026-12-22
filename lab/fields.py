@@ -141,6 +141,8 @@ def extensions(data: Bytes, sender: str) -> dict:
             fields["key_share"] = ", ".join(groups)
         elif kind == 10:
             fields["groups"] = [name(GROUPS, g) for g in body.part(2).numbers()]
+        elif kind == 47:
+            fields["authorities"] = common_names(body.part(2))
         elif kind == 13:
             fields["signature_algorithms"] = [name(SIGNATURES, s) for s in body.part(2).numbers()]
     return fields
@@ -202,6 +204,26 @@ def certificate(body: Bytes, tls13: bool) -> dict:
     }
 
 
+def common_names(names: Bytes) -> str:
+    """The common names in a list of CAs' names (DER), which is all that the
+    lab's own CAs have."""
+    found = []
+    while names:
+        der = names.part(2).data
+        at = der.find(b"\x06\x03\x55\x04\x03")  # the OID of a common name, then a string's tag and length
+        found.append(der[at + 7 : at + 7 + der[at + 6]].decode("utf-8", "replace") if at >= 0 else der.hex())
+    return ", ".join(found)
+
+
+def certificate_request(body: Bytes, tls13: bool) -> dict:
+    if tls13:
+        body.part(1)  # the request's context
+        return extensions(body.part(2), "CertificateRequest")
+    body.part(1)  # the kinds of key, which the signature algorithms say better
+    signatures = [name(SIGNATURES, s) for s in body.part(2).numbers()]
+    return {"signature_algorithms": signatures, "authorities": common_names(body.part(2))}
+
+
 def signature(body: Bytes) -> dict:
     return {"signature_algorithm": name(SIGNATURES, body.number(2)), "signature": body.part(2).data.hex()}
 
@@ -223,6 +245,8 @@ def decode(message: str, data: bytes, tls13: bool) -> dict:
         fields = extensions(body.part(2), message)
     elif message == "Certificate":
         fields = certificate(body, tls13)
+    elif message == "CertificateRequest":
+        fields = certificate_request(body, tls13)
     elif message == "CertificateVerify":
         fields = signature(body)
     elif message == "ServerKeyExchange":  # ECDHE, the only kind the lab's certificates lead to

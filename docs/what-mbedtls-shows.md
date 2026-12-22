@@ -76,11 +76,37 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   the client never gets to refuse it. Showing the client's check needs a
   server that sends it anyway.
 
+- **In TLS 1.3, a client whose certificate is refused doesn't learn why.**
+  After its Finished, a server should send with the application keys (RFC
+  8446, A.2). Mbed TLS's server keeps the handshake keys for sending until
+  the client's Finished has come (`mbedtls_ssl_set_outbound_transform` is
+  called only at the end of the handshake). The client has moved on, can't
+  decrypt the alert, and reports a MAC failure. It has by then finished its
+  handshake and sent its request. In TLS 1.2 the client reads the alert.
+- **A missing client certificate gets the wrong alert, or none.** In TLS 1.3
+  Mbed TLS's server sends alert 41, `no_certificate`, which RFC 8446 (6.2)
+  says must not be sent; `certificate_required` is meant for this. In TLS
+  1.2 it closes the connection without an alert.
+- **What a certificate is for is checked after the callback,** so a client's
+  certificate for servers only passes the reported checks and is refused
+  afterwards. The lab reads that result from the session (`cert.unfit`).
+- **With no group in common, the server sends no alert.** It gives up with
+  its own error (-0x6E00) and the client only sees the connection end. RFC
+  8446 (4.1.1) says the server must send `handshake_failure` or
+  `insufficient_security`. In TLS 1.2 it has by then sent its ServerHello and
+  certificate. With no cipher suite in common, it does send the alert. Found
+  in Mbed TLS 4.1.2.
+- **Whose order decides the cipher suite** differs: in TLS 1.3 Mbed TLS's
+  server takes the first of the client's that it has, and in 1.2 the first of
+  its own, unless it is told otherwise.
+
+These are in Mbed TLS 4.1.2, found on 2026-12-22. None has been reported
+upstream. The tests expect them, so an update that fixes one will show.
+
 ## What follows
 
 1. **Messages, key schedule and records need no patch.** The lab decodes the
    messages' bytes itself.
 2. **The debug texts are tied to the pinned release.** The tests are there to
    fail when a new release changes the ones that are read.
-3. **Not looked at yet:** mutual TLS, resumption, HelloRetryRequest and
-   pre-shared keys.
+3. **Not looked at yet:** resumption and pre-shared keys.

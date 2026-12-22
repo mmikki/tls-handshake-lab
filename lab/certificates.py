@@ -1,5 +1,6 @@
 """A run's certificates and keys, made fresh for it (CFG-2, CFG-3, RUN-6):
-the root the client trusts, any intermediates, and the server's own."""
+the root the client trusts, any intermediates, the server's own, and for the
+client, a certificate from a CA of its own."""
 
 from __future__ import annotations
 
@@ -32,6 +33,13 @@ BROKEN = {
     "wrong-usage": "the server's certificate is for clients only",
 }
 
+CLIENT = {
+    "good": "one from the CA that the server trusts",
+    "expired": "one that has expired",
+    "untrusted": "one from another CA",
+    "wrong-usage": "one that is for servers only",
+}
+
 
 @dataclass(frozen=True)
 class Certificates:
@@ -40,14 +48,7 @@ class Certificates:
     intermediates: int = 1
     names: str = "own"
     broken: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.key not in KEYS or self.ca_key not in KEYS or self.names not in NAMES:
-            raise ValueError("unknown kind of key or names")
-        if self.intermediates not in INTERMEDIATES or self.broken not in (None, *BROKEN):
-            raise ValueError("unknown number of intermediates or mistake")
-        if self.broken == "missing-intermediate" and not self.intermediates:
-            raise ValueError("There is no intermediate to forget: choose one or two, or another mistake.")
+    client: str | None = None  # one of CLIENT
 
 
 def new_key(kind: str):
@@ -56,9 +57,9 @@ def new_key(kind: str):
     return ec.generate_private_key({"p256": ec.SECP256R1(), "p384": ec.SECP384R1()}[kind])
 
 
-def certificate(name, key, issuer, signer, *, served=(), broken=None):
+def certificate(name, key, issuer, signer, *, usage=None, served=(), broken=None):
     """A certificate for `key`, signed with `signer`; its own issuer when
-    `issuer` is None. One that serves no names is a CA."""
+    `issuer` is None. One without a usage is a CA."""
     now, day = datetime.datetime.now(datetime.UTC), datetime.timedelta(days=1)
     start, end = {"expired": (-2 * day, -day), "not-yet-valid": (day, 2 * day)}.get(broken, (-day / 24, day))
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
@@ -70,14 +71,45 @@ def certificate(name, key, issuer, signer, *, served=(), broken=None):
         .serial_number(x509.random_serial_number())
         .not_valid_before(now + start)
         .not_valid_after(now + end)
-        .add_extension(x509.BasicConstraints(ca=not served, path_length=None), critical=True)
+        .add_extension(x509.BasicConstraints(ca=usage is None, path_length=None), critical=True)
     )
-    if served:
-        usage = ExtendedKeyUsageOID.CLIENT_AUTH if broken == "wrong-usage" else ExtendedKeyUsageOID.SERVER_AUTH
-        builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in served]), critical=False)
+    if usage is not None:
         builder = builder.add_extension(x509.ExtendedKeyUsage([usage]), critical=False)
+    if served:
+        builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in served]), critical=False)
     big = isinstance(signer, ec.EllipticCurvePrivateKey) and signer.key_size == 384
     return builder.sign(signer, hashes.SHA384() if big else hashes.SHA256())
+
+
+def pem_key(key) -> bytes:
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+
+
+def write_pair(directory: Path, name: str, certificates: bytes, private: bytes) -> None:
+    (directory / f"{name}.crt").write_bytes(certificates)
+    path = directory / f"{name}.key"
+    path.write_bytes(private)
+    path.chmod(0o644)  # the container's own user reads it; it is thrown away
+
+
+def make_client_certificate(directory: Path, wanted: Certificates) -> None:
+    """Writes devices.crt, the CA whose clients the server trusts, and the
+    client's own certificate if it has one."""
+    pem = serialization.Encoding.PEM
+    signer = new_key(wanted.ca_key)
+    issuer = certificate("Lab Devices Root", signer, None, signer)
+    (directory / "devices.crt").write_bytes(issuer.public_bytes(pem))
+    if wanted.client is None:
+        return
+    if wanted.client == "untrusted":
+        signer = new_key(wanted.ca_key)
+        issuer = certificate("Another Devices Root", signer, None, signer)
+    key = new_key("p256")
+    usage = ExtendedKeyUsageOID.SERVER_AUTH if wanted.client == "wrong-usage" else ExtendedKeyUsageOID.CLIENT_AUTH
+    own = certificate("device-1", key, issuer, signer, usage=usage, broken=wanted.client)
+    write_pair(directory, "device", own.public_bytes(pem), pem_key(key))
 
 
 def make_certificates(directory: Path, wanted: Certificates) -> None:
@@ -104,9 +136,9 @@ def make_certificates(directory: Path, wanted: Certificates) -> None:
     def host(name: str, served: tuple[str, ...]) -> tuple[bytes, bytes]:
         key = new_key(wanted.key)
         served = ("wrong.example",) if wanted.broken == "wrong-name" else served
-        own = certificate(name, key, issuer, signer, served=served, broken=wanted.broken)
-        private = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-        return b"".join(c.public_bytes(pem) for c in (own, *chain)), private
+        usage = ExtendedKeyUsageOID.CLIENT_AUTH if wanted.broken == "wrong-usage" else ExtendedKeyUsageOID.SERVER_AUTH
+        own = certificate(name, key, issuer, signer, usage=usage, served=served, broken=wanted.broken)
+        return b"".join(c.public_bytes(pem) for c in (own, *chain)), pem_key(key)
 
     if wanted.names == "own":
         made = {name: host(name, (name,)) for name in HOSTS}
@@ -114,7 +146,5 @@ def make_certificates(directory: Path, wanted: Certificates) -> None:
         one = host("Lab Server", HOSTS if wanted.names == "both" else ("*.example",))
         made = dict.fromkeys(HOSTS, one)
     for name, (certificates, private) in made.items():
-        (directory / f"{name}.crt").write_bytes(certificates)
-        path = directory / f"{name}.key"
-        path.write_bytes(private)
-        path.chmod(0o644)  # the container's own user reads it; it is thrown away
+        write_pair(directory, name, certificates, private)
+    make_client_certificate(directory, wanted)
