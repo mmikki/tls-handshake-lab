@@ -30,6 +30,24 @@ SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "sig
          "alert_level", "undecoded")  # fmt: skip
 
 
+# The diagram's words for a handshake, in place of those for a device under test.
+WORDS = {
+    "events": "Internal steps and derived keys",
+    "logs": "Other output",
+    "dut": "sent, or decided by one side",
+    "infra": "start and end",
+    "duration": "took",
+    "checks": "",
+    "select": "Click a step to read what it does and why, with its fields and bytes.",
+    "notes": [
+        "Each arrow is one TLS message, and each box is something one side decided or checked. Time runs down.",
+        "Times are from the clock that both programs share, and count from the first event.",
+        "A red arrow with a cross is an alert that ended the handshake.",
+        "This page shows secrets on purpose: its keys were made for this run, and are never used again.",
+    ],
+}
+
+
 def message_event(message: dict) -> dict:
     fields = message["fields"]
     event = {
@@ -149,5 +167,5 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str) ->
             [(t, t + since_boot, run_id, seq) for seq, t in times.items()],
         )
     db.close()
-    page.write_text(sequence.render(for_the_lab(sequence.build(path, title, run_id, directory))))
+    page.write_text(sequence.render(for_the_lab(sequence.build(path, title, run_id, directory)), WORDS))
     return page

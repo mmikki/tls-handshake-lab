@@ -108,3 +108,4 @@ def test_the_checks_are_shown_from_the_start():
     assert labels.index("api.example refused") < labels.index("Alert unknown_ca")
     assert "who issued api.example?" in page
     assert [p["role"] for p in model["participants"]] == ["TLS client", "TLS server"]
+    assert "This page shows secrets on purpose" in page  # SEC-2

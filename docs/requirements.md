@@ -124,7 +124,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | done: `tests/test_report.py` |
 | VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | planned |
 | VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | planned |
-| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0) and explanations on a step (0.15.0) were proposed for this |
+| VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0), explanations on a step (0.15.0) and a page in the lab's words (0.16.0) were proposed for this |
 | VIS-8 | C | The web application shows the report of the run it just started. | done: `tests/test_web.py` |
 
 ### 4.5 The lessons (presets)
@@ -144,7 +144,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | done: it listens on 127.0.0.1, and refuses runs asked for by another site or under another host name (`tests/test_web.py`); the containers have no route outside |
-| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | partial: said by the web application and the README, and in the image's name; not by the report |
+| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | done: said by the web application, the README and each report, and in the image's name (`tests/test_web.py`, `tests/test_report.py`) |
 | SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | planned |
 | SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | partial: rootless, no capabilities, read-only |
 
