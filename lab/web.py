@@ -23,7 +23,8 @@ import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from run import BROKEN, ROOT, run
+from certificates import BROKEN, KEYS, NAMES, Certificates
+from run import ROOT, run
 
 
 @dataclass(frozen=True)
@@ -57,11 +58,32 @@ SERVER = {
         "The server takes the first of its own that the client offers too: its order decides, not the client's.",
         protocols(),
     ),
+}
+CERTIFICATES = {
+    "names": Choice(
+        "Names",
+        "The client accepts a certificate only if it names the host that the client asked for.",
+        NAMES,
+    ),
+    "key": Choice(
+        "The server's key",
+        "The server signs the handshake with it, to prove who it is. RSA keys and signatures are several times larger.",
+        KEYS,
+    ),
+    "intermediates": Choice(
+        "Intermediates",
+        "CAs between the root, whose key can so be kept offline, and the server. The server sends their certificates.",
+        {"1": "one", "0": "none: the root signs the server's certificate", "2": "two"},
+    ),
+    "ca_key": Choice(
+        "The CAs' keys",
+        "What the root and the intermediates sign certificates with. It needn't be of the same kind as the server's.",
+        KEYS,
+    ),
     "broken": Choice(
-        "Certificate",
-        "The server has one for api.example and one for shop.example, from an intermediate that the root the client "
-        "trusts has signed. With any of the mistakes, the handshake should fail.",
-        {"": "correct", **BROKEN},
+        "Mistake",
+        "With any of these, the handshake should fail. The diagram shows which check failed, if the client got to one.",
+        {"": "none", **BROKEN},
     ),
 }
 BOTH = {
@@ -71,7 +93,7 @@ BOTH = {
         {"1.3": "TLS 1.3", "1.2": "TLS 1.2"},
     ),
 }
-CHOICES = CLIENT | SERVER | BOTH
+CHOICES = CLIENT | SERVER | CERTIFICATES | BOTH
 DEFAULTS = {name: next(iter(choice.options)) for name, choice in CHOICES.items()}
 
 # Where to start: (title, what to look for, what differs from the defaults).
@@ -87,6 +109,10 @@ PRESETS = [
      {"broken": "bad-signature"}),
     ("A forgotten intermediate", "An easy mistake to make on a real server: the chain has a gap.",
      {"broken": "missing-intermediate"}),
+    ("One certificate for every host", "*.example covers shop.example too, so both hosts get the same certificate.",
+     {"sni": "shop.example", "names": "wildcard"}),
+    ("A longer chain, in RSA", "Two intermediates to check, and a Certificate message several times larger.",
+     {"key": "rsa3072", "ca_key": "rsa3072", "intermediates": "2"}),
     ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
      {"tls": "1.2"}),
 ]  # fmt: skip
@@ -149,9 +175,9 @@ def field(name: str, choice: Choice, chosen: str) -> str:
         for value, text in choice.options.items()
     )
     return (
-        f'<label for="{name}">{html.escape(choice.title)}</label>'
+        f'<div><label for="{name}">{html.escape(choice.title)}</label>'
         f'<select id="{name}" name="{name}" aria-describedby="{name}-about">{options}</select>'
-        f'<small id="{name}-about">{html.escape(choice.about)}</small>'
+        f'<small id="{name}-about">{html.escape(choice.about)}</small></div>'
     )
 
 
@@ -176,6 +202,7 @@ def setup_page(setup: dict[str, str]) -> str:
 <form method="post" action="/run"><h2>The setup</h2>
 <div class="sides"><fieldset><legend>Client</legend>{fields(CLIENT)}</fieldset>
 <fieldset><legend>Server</legend>{fields(SERVER)}</fieldset></div>
+<fieldset class="both"><legend>Certificates</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
 <button>Run the handshake</button> <small>It takes a few seconds: two containers start, talk and are removed.</small></form>
 <p class="keys"><strong>The lab shows secrets on purpose.</strong> Every key is made for one run and never used again.
@@ -195,10 +222,11 @@ def report_page(ident: str, setup: dict[str, str]) -> str:
     )
 
 
-def error_page(title: str, text: str, detail: str = "") -> str:
+def error_page(title: str, text: str, detail: str = "", back: str = "") -> str:
     shown = f"<pre>{html.escape(detail)}</pre>" if detail else ""
     return page(
-        title, f'<main><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>{shown}<a href="/">Back</a></main>'
+        title,
+        f'<main><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>{shown}<a href="/{html.escape(back)}">Back</a></main>',
     )
 
 
@@ -288,10 +316,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, error_page("No such choice", "The form holds a choice the lab doesn't have."))
         try:
+            certificates = Certificates(
+                setup["key"], setup["ca_key"], int(setup["intermediates"]), setup["names"], setup["broken"] or None
+            )
+        except ValueError as e:  # choices that don't fit together
+            return self.reply(400, error_page("This can't be set up", str(e), back=query(setup)))
+        try:
             with self.server.one_run:
-                directory, timeline = run(
-                    setup["sni"], setup["alpn"], setup["server_alpn"], setup["tls"], setup["broken"] or None
-                )
+                directory, timeline = run(setup["sni"], setup["alpn"], setup["server_alpn"], setup["tls"], certificates)
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             self.log_error("the run failed: %r", e)
             return self.reply(500, error_page("The run failed", "The lab couldn't run the handshake.", str(e)))

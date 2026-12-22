@@ -6,6 +6,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --sni other.example                # a name nobody serves
     python3 lab/run.py --tls 1.2
     python3 lab/run.py --broken missing-intermediate
+    python3 lab/run.py --key rsa2048 --intermediates 2 --names wildcard
 
 Each run gets its own directory under runs/, with its certificates, its keys
 the sequence diagram
@@ -23,75 +24,14 @@ import sys
 import time
 from pathlib import Path
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from certificates import BROKEN, HOSTS, KEYS, NAMES, Certificates, make_certificates
 from messages import messages
 from report import write_report
 
 ROOT = Path(__file__).parents[1]
 IMAGE = "tls-handshake-lab-unsafe"
-HOSTS = ("shop.example", "api.example")
 PORT = "4433"
 TIMEOUT = 20
-
-
-BROKEN = {
-    "expired": "the server's certificate has expired",
-    "not-yet-valid": "the server's certificate isn't valid yet",
-    "wrong-name": "the server's certificate is for another name",
-    "bad-signature": "the server's certificate isn't signed by the key of the issuer it names",
-    "missing-intermediate": "the server sends its own certificate only",
-    "untrusted-root": "the client trusts another root",
-    "wrong-usage": "the server's certificate is for clients only",
-}
-
-
-def certificate(name, key, issuer=None, issuer_key=None, *, ca=False, broken=None):
-    now, day = datetime.datetime.now(datetime.UTC), datetime.timedelta(days=1)
-    start, end = {"expired": (-2 * day, -day), "not-yet-valid": (day, 2 * day)}.get(broken, (-day / 24, day))
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
-    builder = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(issuer.subject if issuer else subject)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now + start)
-        .not_valid_after(now + end)
-        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
-    )
-    if not ca:
-        served = "wrong.example" if broken == "wrong-name" else name
-        usage = ExtendedKeyUsageOID.CLIENT_AUTH if broken == "wrong-usage" else ExtendedKeyUsageOID.SERVER_AUTH
-        builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(served)]), critical=False)
-        builder = builder.add_extension(x509.ExtendedKeyUsage([usage]), critical=False)
-    signer = ec.generate_private_key(ec.SECP256R1()) if broken == "bad-signature" else issuer_key or key
-    return builder.sign(signer, hashes.SHA256())
-
-
-def make_certificates(directory: Path, broken: str | None = None) -> None:
-    """A root, an intermediate, and a server certificate for each host; with
-    `broken`, one of BROKEN's mistakes (CFG-3)."""
-    pem = serialization.Encoding.PEM
-
-    root_key, middle_key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
-    root = certificate("Lab Root", root_key, ca=True)
-    middle = certificate("Lab Intermediate", middle_key, root, root_key, ca=True)
-    trusted = root
-    if broken == "untrusted-root":
-        trusted = certificate("Another Root", ec.generate_private_key(ec.SECP256R1()), ca=True)
-    (directory / "ca.crt").write_bytes(trusted.public_bytes(pem))
-    for host in HOSTS:
-        key = ec.generate_private_key(ec.SECP256R1())
-        chain = [certificate(host, key, middle, middle_key, broken=broken)]
-        if broken != "missing-intermediate":
-            chain.append(middle)
-        (directory / f"{host}.crt").write_bytes(b"".join(c.public_bytes(pem) for c in chain))
-        path = directory / f"{host}.key"
-        path.write_bytes(key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-        path.chmod(0o644)  # the container's own user reads it; it is thrown away
 
 
 def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
@@ -119,13 +59,14 @@ def events(program: str, log: Path) -> list[dict]:
 
 
 def run(
-    sni: str, client_alpn: str, server_alpn: str, tls: str = "1.3", broken: str | None = None
+    sni: str, client_alpn: str, server_alpn: str, tls: str = "1.3", certificates: Certificates | None = None
 ) -> tuple[Path, list[dict]]:
     ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
     directory = ROOT / "runs" / ident
     certs = directory / "certs"
     certs.mkdir(parents=True)
-    make_certificates(certs, broken)
+    certificates = certificates or Certificates()
+    make_certificates(certs, certificates)
     server_name, client_name = f"lab-{ident}-server", f"lab-{ident}-client"
     # The server has no network but its own loopback, and the client joins it:
     # there is no route outside to close (SEC-1).
@@ -156,8 +97,8 @@ def run(
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
     title = f"TLS {tls}::Asking for {sni}, offering {client_alpn.replace(',', ', ')}"
-    if broken:
-        title += f": {BROKEN[broken]}"
+    if certificates.broken:
+        title += f": {BROKEN[certificates.broken]}"
     write_report(timeline, title, directory, tls)
     return directory, timeline
 
@@ -169,8 +110,18 @@ def main() -> int:
     parser.add_argument("--server-alpn", default="hello/2,hello/1", help="the protocols the server speaks")
     parser.add_argument("--tls", choices=("1.2", "1.3"), default="1.3", help="the version both sides speak")
     parser.add_argument("--broken", choices=BROKEN, help="; ".join(f"{k}: {v}" for k, v in BROKEN.items()))
+    parser.add_argument("--key", choices=KEYS, default="p256", help="the server's own key")
+    parser.add_argument("--ca-key", choices=KEYS, default="p256", help="the root's and the intermediates' keys")
+    parser.add_argument(
+        "--intermediates", type=int, choices=(0, 1, 2), default=1, help="between the root and the server"
+    )
+    parser.add_argument("--names", choices=NAMES, default="own", help="; ".join(f"{k}: {v}" for k, v in NAMES.items()))
     args = parser.parse_args()
-    directory, timeline = run(args.sni, args.alpn, args.server_alpn, args.tls, args.broken)
+    try:
+        certificates = Certificates(args.key, args.ca_key, args.intermediates, args.names, args.broken)
+    except ValueError as e:
+        parser.error(str(e))
+    directory, timeline = run(args.sni, args.alpn, args.server_alpn, args.tls, certificates)
     start = min((e["t"] for e in timeline if "t" in e), default=0)
     lines = []
     for e in timeline:

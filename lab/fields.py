@@ -9,6 +9,7 @@ ValueError; nothing is guessed.
 from __future__ import annotations
 
 from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 VERSIONS = {0x0301: "TLS 1.0", 0x0302: "TLS 1.1", 0x0303: "TLS 1.2", 0x0304: "TLS 1.3"}
 SUITES = {  # those Mbed TLS 4.1.2 offers
@@ -167,6 +168,23 @@ def hello(body: Bytes, message: str) -> dict:
     return fields
 
 
+def key_kind(certificate: x509.Certificate) -> str:
+    key = certificate.public_key()
+    if isinstance(key, rsa.RSAPublicKey):
+        return f"RSA {key.key_size}"
+    if isinstance(key, ec.EllipticCurvePublicKey):
+        return f"ECDSA {key.curve.name}"
+    return type(key).__name__
+
+
+def names(certificate: x509.Certificate) -> str:
+    try:
+        found = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+    except x509.ExtensionNotFound:
+        return ""
+    return ", ".join(found.value.get_values_for_type(x509.DNSName))
+
+
 def certificate(body: Bytes, tls13: bool) -> dict:
     if tls13:
         body.part(1)  # the request's context, empty for a server
@@ -179,6 +197,8 @@ def certificate(body: Bytes, tls13: bool) -> dict:
         "certificates": len(chain),
         "subjects": ", ".join(c.subject.rfc4514_string() for c in chain),
         "issuers": ", ".join(c.issuer.rfc4514_string() for c in chain),
+        "keys": ", ".join(key_kind(c) for c in chain),
+        "names": names(chain[0]) if chain else "",
     }
 
 
