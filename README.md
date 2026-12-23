@@ -12,7 +12,8 @@ certificate check and each derived key, explained, with links to the RFCs.
 
 **Status:** early. A client and a server do a TLS 1.3 or 1.2 handshake and a
 hello world, and the run is drawn as a sequence diagram. Click a step to read
-what it does and why, with links to the RFCs. In the web application you
+what it does and why, with links to the RFCs. The keys are there too, and on
+request each secret that they come from. In the web application you
 choose the host name, the protocols, the TLS version, the ciphers and key
 exchange, the certificates of both sides, with a mistake if you like, and what
 each side checks and whom it trusts. A setup can be saved as a file, shared and run again, and two

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import explain
 from compare import failures
+from keys import keys
 from messages import messages
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -33,7 +34,7 @@ SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "sig
 
 # The diagram's words for a handshake, in place of those for a device under test.
 WORDS = {
-    "events": "Internal steps and derived keys",
+    "events": "Internal steps, and the secrets that the keys come from",
     "logs": "Other output",
     "dut": "sent, or decided by one side",
     "infra": "start and end",
@@ -98,6 +99,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "tls.sni":
         good = bool(e["chosen"])
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
+    if kind == "tls.keys":
+        return e["name"], f"from the {e['made_from']}", True
     if kind == "tls.connected":
         return "handshake done", ", ".join(x for x in (e["version"], e["alpn"]) if x), True
     if kind in ("app.request", "app.answer"):
@@ -121,6 +124,8 @@ def for_the_lab(model: dict) -> dict:
         elif step["kind"] == "note" and (told := caption({"program": step["source"], **step["record"]["attributes"]})):
             step["label"], step["detail"], good = told
             step["group"], step["style"] = "", "dut" if good else "rejected"
+        elif step["record"]["attributes"].get("event") == "tls.derived":
+            step["label"] = step["record"]["attributes"]["name"]
     return model
 
 
@@ -151,12 +156,17 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
             connection[e["program"]] += 1
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
-        if e["event"] != "mbedtls.debug" and "t" in e:
+        # The secrets are told with where they come from, by keys() below.
+        if e["event"] not in ("mbedtls.debug", "tls.secret") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program")}
             now = connection[e["program"]]
             about = explain.event(e, tls13, now in asked, now in resumed and now - 1 in asked)
             steps.append((e["t"], e["program"], {"level": level, **fields, "about": about}))
+    for e in (k for program in PEER for k in keys(timeline, program)):
+        fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
+        about = explain.derived(e, tls13, e["connection"] in resumed)
+        steps.append((e["t"], e["program"], {"level": "info", **fields, "about": about}))
     for _, _, event in steps:
         if event["about"] is None:
             del event["about"]
