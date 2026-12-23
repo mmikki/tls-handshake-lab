@@ -52,8 +52,9 @@ python3 lab/run.py --broken missing-intermediate      # a certificate refused; -
 ```
 
 Each run gets a directory in `runs/`, with its sequence diagram
-(`handshake.html`, which opens in any browser), its events and its certificates. `scripts/check.sh`
-runs the tests and the other checks, as CI does.
+(`handshake.html`, which opens in any browser), its [events](docs/events.md) and
+its certificates. The lab never deletes them: remove those you don't need.
+`scripts/check.sh` runs the tests and the other checks, as CI does.
 
 **Not for production.** The instrumented Mbed TLS records keys and
 secrets on purpose, so that the key schedule can be shown. Every key in

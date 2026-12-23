@@ -25,7 +25,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from compare import differences
-from run import ROOT, run
+from run import RUNS, run
 from scenario import (
     BOTH,
     CERTIFICATES,
@@ -171,7 +171,7 @@ def report_page(ident: str, setup: dict[str, str]) -> str:
 
 
 def compare_page(first: str, second: str) -> str:
-    chosen, came = differences(ROOT / "runs" / first, ROOT / "runs" / second)
+    chosen, came = differences(RUNS / first, RUNS / second)
 
     def table(title: str, rows: list[tuple[str, str, str]]) -> str:
         shown = "".join(
@@ -209,7 +209,7 @@ def error_page(title: str, text: str, detail: str = "") -> str:
 
 def has_run(ident: str) -> bool:
     """Whether it is the name of a finished run, and nothing else."""
-    made = ROOT / "runs" / ident
+    made = RUNS / ident
     return bool(RUN.fullmatch(ident)) and all(
         (made / name).is_file() for name in ("setup.json", "events.jsonl", "handshake.html")
     )
@@ -309,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self.reply(200, setup_page(setup, against))
         if parts[0] == "runs" and len(parts) in (2, 3) and has_run(parts[1]):
-            directory = ROOT / "runs" / parts[1]
+            directory = RUNS / parts[1]
             if len(parts) == 2:
                 return self.reply(200, report_page(parts[1], load((directory / "setup.json").read_bytes())))
             if parts[2] == "handshake.html":

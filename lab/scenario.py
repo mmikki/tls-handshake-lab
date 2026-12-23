@@ -42,6 +42,7 @@ def groups(*values: str) -> dict[str, str]:
 
 # A client that sends no SNI still wants a host.
 NO_SNI, UNSAID = "none", "api.example"
+NO_ALPN = "none"
 
 CLIENT = {
     "sni": Choice(
@@ -54,7 +55,8 @@ CLIENT = {
     "alpn": Choice(
         "Protocols it offers (ALPN)",
         "What the client can speak once the connection is up. hello/1 answers in text, hello/2 in JSON.",
-        {**protocols(), "hello/9": "hello/9, which the server doesn't speak"},
+        {**protocols(), "hello/9": "hello/9, which the server doesn't speak",
+         NO_ALPN: "none: the server falls back to hello/1"},
     ),
     "ciphers": Choice(
         "Ciphers it offers",

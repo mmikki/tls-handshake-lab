@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -30,9 +31,11 @@ from pathlib import Path
 from certificates import BROKEN, HOSTS, Certificates, make_certificates
 from messages import messages
 from report import write_report
-from scenario import CHOICES, GROUPS, NO_SNI, SUITES, UNSAID, checked, dump, load
+from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, SUITES, UNSAID, checked, dump, load
 
 ROOT = Path(__file__).parents[1]
+# The tests keep their runs elsewhere, so that they can delete them.
+RUNS = Path(os.environ.get("LAB_RUNS") or ROOT / "runs")
 IMAGE = "tls-handshake-lab-unsafe"
 PORT = "4433"
 TIMEOUT = 20
@@ -74,7 +77,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     setup = checked(given)
     tls = setup["tls"]
     ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
-    directory = ROOT / "runs" / ident
+    directory = RUNS / ident
     certs = directory / "certs"
     certs.mkdir(parents=True)
     (directory / "setup.json").write_text(dump(setup))
@@ -92,6 +95,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     host = UNSAID if setup["sni"] == NO_SNI else setup["sni"]
     ca = "-" if setup["checks"] == "nothing" else "/certs/ca.crt"
     names = ("-" if setup["sni"] == NO_SNI else host, "-" if setup["checks"] else host)  # said, and checked
+    offered = "" if setup["alpn"] == NO_ALPN else setup["alpn"]
     hosts = [part for h in HOSTS for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
     server = None
     try:
@@ -115,7 +119,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             )
             wait_for(logs["server"], '"lab.listening"', server)
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
-                                     ca, *names, setup["alpn"], *numbers(setup["ciphers"], setup["groups"]), *own, "again" if setup["resume"] else "once"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     ca, *names, offered, *numbers(setup["ciphers"], setup["groups"]), *own, "again" if setup["resume"] else "once"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
     finally:
         # The client first: it uses the server's network.
@@ -130,7 +134,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
     asking = f"Wanting {host} without saying so" if setup["sni"] == NO_SNI else f"Asking for {host}"
-    title = f"TLS {tls}::{asking}, offering {setup['alpn'].replace(',', ', ')}"
+    title = f"TLS {tls}::{asking}, offering {offered.replace(',', ', ') or 'no protocol'}"
     if setup["broken"]:
         title += f": {BROKEN[setup['broken']]}"
     if setup["checks"]:
@@ -167,7 +171,7 @@ def main() -> int:
                 lines.append((m["t"], f"{arrow}  {m['message']}  ({len(m['bytes'])} bytes, {lock})"))
     for t, line in sorted(lines):
         print(f"{(t - start) * 1000:7.1f} ms  {line}")
-    where = directory.relative_to(ROOT)
+    where = os.path.relpath(directory, ROOT)
     print(f"\nThe sequence diagram: {where}/handshake.html\nAll {len(timeline)} events: {where}/events.jsonl")
     return 0 if sum(e["event"] == "lab.done" for e in timeline) == 2 else 1
 

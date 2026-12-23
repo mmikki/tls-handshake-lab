@@ -1,0 +1,28 @@
+"""docs/events.md names every event and field that a run records, and no
+others (TLS-10)."""
+
+import re
+from pathlib import Path
+
+from conftest import run
+
+DOCUMENT = Path(__file__).parents[1] / "docs" / "events.md"
+RUNS = (  # between them, every event but lab.text, which is a program's plain output
+    {"resume": "lost"},
+    {"checks": "nothing"},
+    {"client_auth": "required", "client_cert": "wrong-usage"},
+)
+
+
+def documented():
+    rows = re.findall(r"^\| `([a-z._]+)` \|([^|]*)\|", DOCUMENT.read_text(), re.MULTILINE)
+    assert len(rows) == len(dict(rows))
+    return {event: set(re.findall(r"`(\w+)`", fields)) for event, fields in rows}
+
+
+def test_the_document_has_the_events_and_fields_of_the_runs():
+    recorded = {"lab.text": {"text"}}
+    for choices in RUNS:
+        for e in run(**choices)[1]:
+            recorded.setdefault(e["event"], set()).update(set(e) - {"program", "t", "event"})
+    assert documented() == recorded

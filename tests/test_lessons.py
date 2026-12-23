@@ -1,0 +1,106 @@
+"""Each lesson shows what its text says (QUA-3), so that a new Mbed TLS or a
+change of the lab can't make a lesson untrue without a test failing."""
+
+import pytest
+from compare import facts
+from conftest import find, run
+from messages import messages
+from scenario import PRESETS
+
+OUTCOME, ALERTS = "The outcome", "The alerts that ended it"
+TRIPS, CHECKED = "Round trips before the client's request", "Certificates the client checked"
+READABLE, SPOKEN = "What anyone on the path can read", "Application protocol"
+WORKED = {OUTCOME: "the client got its answer", ALERTS: "none", TRIPS: "1", CHECKED: "3", SPOKEN: "hello/2"}
+UNREAD = "; bad_record_mac, from the server"  # the server can't read a TLS 1.3 client's alert
+
+
+def results(timeline):
+    return [e["result"] for e in find(timeline, "cert.issuer", "client")]
+
+
+def answers(timeline):
+    return [e["text"] for e in find(timeline, "app.answer", "client")]
+
+
+def certificate_size(timeline):
+    return next(len(m["bytes"]) for m in messages(timeline, "server") if m["message"] == "Certificate")
+
+
+# For each lesson: what the comparison's table says of it, and what else its
+# text promises.
+LESSONS = {
+    "A handshake that works": (WORKED, lambda t: "issuer" in results(t)),
+    "Another host, another certificate": (
+        WORKED,
+        lambda t: find(t, "cert.checked", "client")[-1]["subject"] == "CN=shop.example",
+    ),
+    "A host nobody serves": (
+        {ALERTS: "unrecognized_name, from the server", CHECKED: "0"},
+        lambda t: "Certificate" not in {m["message"] for m in messages(t, "server")},
+    ),
+    "The server's order decides": (WORKED | {SPOKEN: "hello/1"}, lambda t: answers(t) == ["hello world from api.example"]),
+    "The host left unsaid": (
+        {ALERTS: "bad_certificate, from the client" + UNREAD},
+        lambda t: not find(t, "tls.sni", "server")
+        and find(t, "cert.checked", "client")[-1]["subject"] == "CN=shop.example",
+    ),
+    "No protocol in common": ({ALERTS: "no_application_protocol, from the server"}, None),
+    "A wrong guess": (
+        WORKED | {TRIPS: "2"},
+        lambda t: "HelloRetryRequest" in {m["message"] for m in messages(t, "server")},
+    ),
+    "No cipher in common": ({ALERTS: "handshake_failure, from the server"}, None),
+    "A forged certificate": (
+        {ALERTS: "unknown_ca, from the client" + UNREAD},
+        lambda t: "bad signature" in results(t),
+    ),
+    "A forgotten intermediate": (
+        {ALERTS: "unknown_ca, from the client" + UNREAD, CHECKED: "1"},
+        lambda t: "no issuer found" in results(t),
+    ),
+    "A name nobody checked": (WORKED, lambda t: find(t, "cert.unchecked", "client")[0]["skipped"] == "name"),
+    "A client that checks nothing": (
+        WORKED | {CHECKED: "0"},
+        lambda t: find(t, "cert.unchecked", "client")[0]["skipped"] == "everything",
+    ),
+    "One certificate for every host": (
+        WORKED,
+        lambda t: find(t, "tls.sni", "server")[0]["asked"] == "shop.example"
+        and next(m for m in messages(t, "client") if m["message"] == "Certificate")["fields"]["names"] == "*.example",
+    ),
+    "A longer chain, in RSA": (WORKED | {CHECKED: "4"}, lambda t: certificate_size(t) > 3 * certificate_size(run()[1])),
+    "The client proves itself too": (
+        WORKED,
+        lambda t: '"client":"CN=device-1"' in answers(t)[0]
+        and "CertificateVerify" in {m["message"] for m in messages(t, "client") if m["way"] == "sent"},
+    ),
+    "A client without a certificate": (
+        {ALERTS: "no_certificate, from the server; bad_record_mac, from the client"},
+        lambda t: find(t, "tls.connected", "client") and not find(t, "tls.connected", "server"),
+    ),
+    "Connect again, for less": (WORKED | {CHECKED: "0"}, lambda t: len(answers(t)) == 2),
+    "A ticket nobody can open": (WORKED, lambda t: len(answers(t)) == 2 and find(t, "lab.ticket_key", "server")),
+    "Who was that client again?": (
+        WORKED | {CHECKED: "0"},
+        lambda t: ["CN=device-1" in answer for answer in answers(t)] == [True, False],
+    ),
+    "The older handshake": (
+        WORKED | {TRIPS: "2"},
+        lambda t: "Certificate" in facts(t)[READABLE].split(", ") and find(t, "tls.connected", "client")[0]["version"] == "TLSv1.2",
+    ),
+}  # fmt: skip
+
+
+def test_every_lesson_is_checked():
+    assert list(LESSONS) == [title for title, _, _ in PRESETS]
+
+
+@pytest.mark.parametrize("title, about, choices", PRESETS, ids=[p[0] for p in PRESETS])
+def test_a_lesson_shows_what_it_says(title, about, choices):
+    _, timeline = run(**choices)
+    expected, also = LESSONS[title]
+    came = facts(timeline)
+    assert {name: came[name] for name in expected} == expected
+    if OUTCOME not in expected:
+        assert came[OUTCOME].startswith("it failed: ")
+    assert also is None or also(timeline), about
