@@ -40,6 +40,7 @@ from scenario import (
     dump,
     load,
 )  # fmt: skip
+from wireshark import CAPTURE
 
 RUN = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 
@@ -157,12 +158,15 @@ Don't use its certificates or its build of Mbed TLS anywhere else.</p></main>"""
 
 
 def report_page(ident: str, setup: dict[str, str]) -> str:
+    wireshark = ""
+    if (RUNS / ident / CAPTURE).is_file():  # a run from before the lab made one has none
+        wireshark = f'<a href="/runs/{ident}/{CAPTURE}">Open in Wireshark</a>\n'
     return page(
         "A handshake, explained",
         f"""<nav><a href="/{html.escape(query(setup))}">Change the setup</a><a href="/">Start over</a>
 <a href="/setup.json{html.escape(query(setup))}">Save this setup</a>
 <a href="/{html.escape(query(setup, ident))}">Compare with another setup</a>
-<span>Click a step to read what it does and why.</span>
+{wireshark}<span>Click a step to read what it does and why.</span>
 <a href="/runs/{ident}/handshake.html" target="_blank" rel="noopener">The diagram on its own</a></nav>
 <iframe src="/runs/{ident}/handshake.html" title="The sequence diagram of the handshake"
  sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>""",
@@ -258,19 +262,19 @@ class Handler(BaseHTTPRequestHandler):
     def reply(
         self,
         status: int,
-        body: str,
+        body: str | bytes,
         kind: str = "text/html",
         policy: str = APP_POLICY,
         location: str = "",
         save_as: str = "",
     ) -> None:
-        data = body.encode()
+        data = body if isinstance(body, bytes) else body.encode()
         self.send_response(status)
         if location:
             self.send_header("Location", location)
         if save_as:
             self.send_header("Content-Disposition", f'attachment; filename="{save_as}"')
-        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Type", kind if isinstance(body, bytes) else f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Security-Policy", policy)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -314,6 +318,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, report_page(parts[1], load((directory / "setup.json").read_bytes())))
             if parts[2] == "handshake.html":
                 return self.reply(200, (directory / parts[2]).read_text(), policy=REPORT_POLICY)
+            if parts[2] == CAPTURE and (directory / CAPTURE).is_file():
+                made = (directory / CAPTURE).read_bytes()
+                return self.reply(200, made, "application/x-pcapng", save_as=f"tls-handshake-{parts[1]}.pcapng")
         if parts[0] == "compare" and len(parts) == 3 and has_run(parts[1]) and has_run(parts[2]):
             return self.reply(200, compare_page(parts[1], parts[2]))
         return self.reply(404, error_page("Not found", "There is no such page or run."))

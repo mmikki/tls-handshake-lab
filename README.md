@@ -55,6 +55,14 @@ python3 lab/run.py --broken missing-intermediate      # a certificate refused; -
 Each run gets a directory in `runs/`, with its sequence diagram
 (`handshake.html`, which opens in any browser), its [events](docs/events.md) and
 its certificates. The lab never deletes them: remove those you don't need.
+
+**In Wireshark,** open the run's `capture.pcapng`, or use the link on its page. It
+is decrypted at once, as the keys are in the file; `keys.log` has them by
+themselves. The TLS records are those that the two sides sent. The TCP and IP
+around them are made up, so don't learn those from it. In TLS 1.2, Wireshark calls
+a Finished in a packet of its own an "Encrypted Handshake Message", though it has
+decrypted it.
+
 `scripts/check.sh` runs the tests and the other checks, as CI does.
 
 **Not for production.** The instrumented Mbed TLS records keys and
