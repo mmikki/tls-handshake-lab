@@ -152,6 +152,16 @@ BOTH = {
         "TLS 1.3 needs one round trip less than 1.2, and encrypts the certificate.",
         {"1.3": "TLS 1.3", "1.2": "TLS 1.2"},
     ),
+    "resume": Choice(
+        "Connect again",
+        "The server gives the client a ticket. With it, the next connection can go on from this one, without "
+        "certificates or signatures: less to send, and less to compute.",
+        {
+            "": "no, one connection only",
+            "yes": "a second time, with the ticket from the first",
+            "lost": "the same, but the server has lost the key to its tickets",
+        },
+    ),
 }
 CHOICES = CLIENT | SERVER | CERTIFICATES | BOTH
 DEFAULTS = {name: next(iter(choice.options)) for name, choice in CHOICES.items()}
@@ -187,6 +197,12 @@ PRESETS = [
      {"client_auth": "required", "client_cert": "good"}),
     ("A client without a certificate", "The server demands one. In TLS 1.3 the client believes it is connected, and then isn't.",
      {"client_auth": "required"}),
+    ("Connect again, for less", "The second connection shows a ticket from the first, and skips the certificates.",
+     {"resume": "yes"}),
+    ("A ticket nobody can open", "The server was started again and has a new key, so they do the whole handshake over.",
+     {"resume": "lost"}),
+    ("Who was that client again?", "Mutual TLS, and a ticket. After it, this server no longer knows the client.",
+     {"client_auth": "required", "client_cert": "good", "resume": "yes"}),
     ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
      {"tls": "1.2"}),
 ]  # fmt: skip

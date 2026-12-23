@@ -193,7 +193,8 @@ def compare_page(first: str, second: str) -> str:
     return page(
         "Two handshakes, side by side",
         f"""<main><header><h1>Two handshakes, side by side</h1></header><a href="/">Start over</a>
-{setups}{table("What came of it", came)}<div class="sides">{diagrams}</div></main>""",
+{setups}{table("What came of it", came)}
+<p>Of a run that connects twice, the table counts the second connection.</p><div class="sides">{diagrams}</div></main>""",
         "compare",
     )
 

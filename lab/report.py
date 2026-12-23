@@ -27,7 +27,7 @@ except ImportError:
 PEER = {"client": "server", "server": "client"}
 # What the diagram shows beside a message. The rest is a click away.
 SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "signature_algorithm", "subjects",
-         "authorities", "alert_level", "undecoded")  # fmt: skip
+         "authorities", "ticket", "resumed", "alert_level", "undecoded")  # fmt: skip
 
 
 # The diagram's words for a handshake, in place of those for a device under test.
@@ -90,6 +90,10 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
             f"it is for {e['names']}",
             False,
         )
+    if kind == "lab.reconnect" and e["program"] == "client":
+        return "connects again", "with the ticket", True
+    if kind == "lab.ticket_key":
+        return "another key for tickets", "it can't open the old ones", True
     if kind == "tls.sni":
         good = bool(e["chosen"])
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
@@ -111,7 +115,7 @@ def for_the_lab(model: dict) -> dict:
     for step in model["steps"]:
         if step["kind"] == "marker":
             step["label"] = step["label"].replace("test function", "run")
-        elif step["kind"] == "note" and (told := caption(step["record"]["attributes"])):
+        elif step["kind"] == "note" and (told := caption({"program": step["source"], **step["record"]["attributes"]})):
             step["label"], step["detail"], good = told
             step["group"], step["style"] = "", "dut" if good else "rejected"
     return model
@@ -135,15 +139,21 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
                 found[0][2][f"read_by_{program}"] = False
     for m, (_, program, event) in zip(told, steps, strict=True):
         event["about"] = explain.message(event["message"], sender(m, program), {**m["fields"], **event}, tls13)
-    asked = any(m["message"] == "CertificateRequest" for m in told)
+    asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
+    resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
+    connection = dict.fromkeys(PEER, 1)
     shown = [m["fields"].get("names", "") for m in told if m["message"] == "Certificate" and m["program"] == "client"]
     for e in timeline:
+        if e["event"] == "lab.reconnect":
+            connection[e["program"]] += 1
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] != "mbedtls.debug" and "t" in e:
             level = "error" if e["event"] == "lab.failed" else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program")}
-            steps.append((e["t"], e["program"], {"level": level, **fields, "about": explain.event(e, tls13, asked)}))
+            now = connection[e["program"]]
+            about = explain.event(e, tls13, now in asked, now in resumed and now - 1 in asked)
+            steps.append((e["t"], e["program"], {"level": level, **fields, "about": about}))
     for _, _, event in steps:
         if event["about"] is None:
             del event["about"]

@@ -107,6 +107,18 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   hellos and before the certificate comes (`lab_expect` in `src/lab.h`). The
   check itself is still Mbed TLS's.
 
+- **After a TLS 1.3 resumption, the server no longer knows who the client
+  is.** Mbed TLS's TLS 1.3 ticket doesn't hold the client's certificate, or
+  the result of checking it (`ssl_tls13_session_save`), so
+  `mbedtls_ssl_get_peer_cert` gives nothing on the second connection, even
+  when the server demands a certificate. The ticket shows only that the
+  client is one the server gave it to. A TLS 1.2 ticket holds both, and the
+  server still knows the client. A server that decides by the certificate has
+  to keep the client's name with the ticket itself, or give no tickets.
+- **In TLS 1.2, a resumed session uses the first one's master secret again,**
+  and its ticket is sent in the clear. TLS 1.3 does a fresh key exchange, and
+  encrypts the ticket.
+
 These are in Mbed TLS 4.1.2, found on 2026-12-22. None has been reported
 upstream. The tests expect them, so an update that fixes one will show.
 
@@ -116,4 +128,4 @@ upstream. The tests expect them, so an update that fixes one will show.
    messages' bytes itself.
 2. **The debug texts are tied to the pinned release.** The tests are there to
    fail when a new release changes the ones that are read.
-3. **Not looked at yet:** resumption and pre-shared keys.
+3. **Not looked at yet:** pre-shared keys of one's own, and early data.
