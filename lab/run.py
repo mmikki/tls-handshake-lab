@@ -71,6 +71,18 @@ def events(program: str, log: Path) -> list[dict]:
     return found
 
 
+def stopped(name: str, asked: float) -> float | None:
+    """When Podman stopped a container for taking too long, or None if it ended
+    by itself: Podman's exit status doesn't tell. `asked` is when the lab asked
+    for it. Podman's own start can be late, and the time from it too short."""
+    form = "{{.State.FinishedAt.UnixMilli}}"
+    found = subprocess.run(["podman", "inspect", "--format", form, name], check=False, capture_output=True, text=True)
+    if found.returncode != 0:
+        return None  # it was never made
+    ended = int(found.stdout) / 1000 - (time.time() - time.monotonic())  # by the programs' clock
+    return ended if ended - asked >= TIMEOUT else None
+
+
 def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     """Runs a setup, and returns the run's directory and events. Whoever asks,
     the setup is checked here, before anything reaches a container (SEC-3)."""
@@ -97,9 +109,10 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     names = ("-" if setup["sni"] == NO_SNI else host, "-" if setup["checks"] else host)  # said, and checked
     offered = "" if setup["alpn"] == NO_ALPN else setup["alpn"]
     hosts = [part for h in HOSTS for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
-    server = None
+    server, late = None, {}
     try:
         with open(logs["server"], "w") as server_log, open(logs["client"], "w") as client_log:
+            asked = {"server": time.monotonic()}
             server = subprocess.Popen(
                 container(
                     server_name,
@@ -118,9 +131,11 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                 stderr=server_log,
             )
             wait_for(logs["server"], '"lab.listening"', server)
+            asked["client"] = time.monotonic()
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
                                      ca, *names, offered, *numbers(setup["ciphers"], setup["groups"]), *own, "again" if setup["resume"] else "once"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
+        late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items()}
     finally:
         # The client first: it uses the server's network.
         for name in (client_name, server_name):
@@ -130,6 +145,11 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         if server is not None:
             server.wait()
     timeline = [event for name, log in logs.items() for event in events(name, log)]
+    for program, t in late.items():
+        # One that had said how it ended had only its connection left to close.
+        said = {e["event"] for e in timeline if e["program"] == program}
+        if t is not None and not said & {"lab.done", "lab.failed"}:
+            timeline.append({"program": program, "t": t, "event": "lab.timeout", "seconds": TIMEOUT})
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)

@@ -13,6 +13,12 @@ from scenario import CHOICES, load
 NOT_REACHED = "it didn't get that far"
 
 
+def failures(timeline: list[dict]) -> list[str]:
+    """Why each program that failed did, as far as it is known."""
+    why = {"lab.failed": lambda e: e["error"], "lab.timeout": lambda e: f"stopped after {e['seconds']} seconds"}
+    return [f"{e['program']}: {why[e['event']](e)}" for e in timeline if e["event"] in why]
+
+
 def facts(timeline: list[dict]) -> dict[str, str]:
     """What came of a run, by what the page calls it. Of a run that connects
     twice, what is counted is the second connection."""
@@ -22,7 +28,6 @@ def facts(timeline: list[dict]) -> dict[str, str]:
     sent = [m for told in said.values() for m in told if m["way"] == "sent" and m["connection"] == last]
     again = next((i for i, e in enumerate(timeline) if (e["event"], e["program"]) == ("lab.reconnect", "client")), 0)
     checked = sum((e["event"], e["program"]) == ("cert.checked", "client") for e in timeline[again:])
-    failed = [e for e in timeline if e["event"] == "lab.failed"]
     request = next((i for i, m in enumerate(client) if (m["way"], m["message"]) == ("sent", "ApplicationData")), None)
     before = client[:request] if request is not None else []
     # The client waits once each time that it reads after it has sent.
@@ -36,7 +41,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
     answered = any(e["event"] == "app.answer" and e["program"] == "client" for e in timeline[again:])
     return {
         "The outcome": "the client got its answer" if answered else "it failed: "
-        + "; ".join(f"{e['program']}: {e['error']}" for e in failed),
+        + "; ".join(failures(timeline)),
         "The alerts that ended it": "; ".join(
             f"{m['message'].removeprefix('Alert ')}, from the {m['program']}" for m in sorted(fatal, key=lambda m: m["t"])
         )

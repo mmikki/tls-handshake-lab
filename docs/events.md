@@ -54,6 +54,7 @@ wrong; `problems` is the same in words.
 | `lab.reconnect` | | This side goes on to the second connection |
 | `lab.ticket_key` | | The server has replaced the key of its tickets, and can't open the old ones |
 | `lab.failed` | `what`, `code`, `error` | This side gave up: at what, with Mbed TLS's error code, and that error in words |
+| `lab.timeout` | `seconds` | The lab stopped this program, which was still running after that many seconds, a number. Recorded by `lab/run.py`, not by the program |
 | `lab.done` | | This side has finished without an error |
 | `lab.text` | `text` | A line of output that isn't an event, such as an error from Podman |
 | `mbedtls.debug` | `level`, `line`, `file`, `text` | A line of Mbed TLS's own debug output, with its level and the line and file of its source. `level` and `line` are numbers |
