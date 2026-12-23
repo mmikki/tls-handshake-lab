@@ -17,6 +17,10 @@ SECTIONS = {
     (5246, "7.4.5"): "Server Hello Done", (5246, "7.4.9"): "Finished",
     (5246, "8.1"): "Computing the Master Secret",
     (8422, "5.4"): "Server Key Exchange", (8422, "5.7"): "Client Key Exchange",
+    (8446, "2.2"): "Resumption and Pre-Shared Key (PSK)", (8446, "4.2.11"): "Pre-Shared Key Extension",
+    (8446, "4.6.1"): "New Session Ticket Message", (8446, "C.4"): "Client Tracking Prevention",
+    (5077, "3.1"): "Overview", (5077, "3.3"): "NewSessionTicket Handshake Message",
+    (5077, "3.4"): "Interaction with TLS Session ID", (5077, "5.8"): "Identity Privacy, Anonymity, and Unlinkability",
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
     (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
@@ -58,13 +62,69 @@ def client_hello(f: dict, tls13: bool) -> dict:
             f"\n\nThe key share ({f.get('key_share', 'none')}) is a guess: the client sends its public key at once, for "
             "a group it expects the server to take. When it is right, TLS 1.3 saves a round trip over TLS 1.2."
         )
-    text += "\n\nThis message isn't encrypted, so anyone on the path can read the host's name in it."
     rfc = [(8446, "4.1.2"), (8446, "4.2.8")] if tls13 else [(5246, "7.4.1.2")]
+    if "ticket" in f:
+        text += (
+            f"\n\nIt also shows the ticket from the connection before ({f['ticket']}), and so asks to go on from there. "
+            "It still offers all that a new handshake needs, in case the server doesn't take the ticket."
+        )
+        text += (
+            " Anyone on the path sees the ticket, so a client should use each one only once, or its connections can be "
+            "linked to each other."
+            if tls13
+            else " The server gave the ticket in the clear, so anyone who saw both connections knows that they are the "
+            "same client's."
+        )
+        rfc += [(8446, "4.2.11"), (8446, "C.4")] if tls13 else [(5077, "3.1"), (5077, "5.8")]
+    text += "\n\nThis message isn't encrypted, so anyone on the path can read what it asks for."
     return about(text, *rfc, (6066, "3"), (7301, "3.2"))
 
 
+def resumed(f: dict, tls13: bool) -> dict:
+    text = (
+        f"The server takes the ticket: this connection goes on from the one before, with {f.get('version')} and "
+        f"{f.get('cipher_suite')}. It sends no certificate and signs nothing. That it could open the ticket, which only it "
+        "can, shows that it is the same server, or one that shares its key.\n\nSo the client doesn't check a certificate now. It relies on the check "
+        "it made, or left out, when it got the ticket."
+    )
+    if tls13:
+        shares = (
+            f"The two still exchange fresh keys ({f['key_share']}), so someone who steals the ticket's key later can't read "
+            "this connection: forward secrecy."
+            if f.get("key_share")
+            else "There is no new key exchange, so someone who steals the ticket's key later can read this connection."
+        )
+        return about(f"{text}\n\n{shares}", (8446, "2.2"), (8446, "4.2.11"))
+    return about(
+        text + "\n\nIn TLS 1.2 there is no new key exchange either: both use the first connection's master secret again. So "
+        "someone who steals the key that seals the tickets can read this connection, and the first one too. TLS 1.3 mends "
+        "that with a fresh key exchange.\n\nThe sign of it is that the server sends the client's own session id back.",
+        (5077, "3.1"), (5077, "3.4"),
+    )  # fmt: skip
+
+
+def new_session_ticket(f: dict, tls13: bool) -> dict:
+    text = (
+        f"The server gives the client a ticket ({f.get('ticket')}) for its next connection, good for {f.get('lifetime')}. In "
+        "it is what the server needs to go on from here, sealed with a key that only the server has. So the client keeps "
+        "it, and the server needn't remember anything.\n\n"
+    )
+    if tls13:
+        text += "It is encrypted, so nobody else sees it until the client uses it."
+        return about(text, (8446, "4.6.1"), (8446, "2.2"))
+    text += "In TLS 1.2 it is sent in the clear. Nobody else can open it or use it, but they can recognise it later."
+    return about(text, (5077, "3.3"), (5077, "5.8"))
+
+
 def server_hello(f: dict, tls13: bool) -> dict:
+    if f.get("resumed"):
+        return resumed(f, tls13)
     text = f"The server chooses, from what the client offered: {f.get('version')} and {f.get('cipher_suite')}."
+    if f.get("resumed") is False:
+        text = (
+            "The server doesn't take the ticket, as it can't open it. That is no error: they do a whole handshake instead, "
+            f"certificates and all.\n\n{text}"
+        )
     if tls13:
         return about(
             text + f"\n\nIts own key share ({f.get('key_share')}) completes the key exchange: from the other's public key "
@@ -183,6 +243,8 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
         return client_hello(f, tls13)
     if name == "ServerHello":
         return server_hello(f, tls13)
+    if name == "NewSessionTicket":
+        return new_session_ticket(f, tls13)
     if name == "HelloRetryRequest":
         return hello_retry_request(f)
     if name == "CertificateRequest":
@@ -312,10 +374,22 @@ def certificate_checked(e: dict) -> dict:
     )
 
 
-def event(e: dict, tls13: bool, certificate_asked: bool = False) -> dict | None:
+def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool = False) -> dict | None:
     """What one of the programs' own events means, or None. `certificate_asked`
-    is whether the server asked the client for one."""
+    is whether the server asked the client for one on this connection, and
+    `forgotten` whether it did only on the one that this goes on from."""
     kind = e["event"]
+    if kind == "lab.reconnect":
+        return about(
+            "The first connection is closed. The client opens another one, and has the ticket from the first.",
+            (8446, "2.2") if tls13 else (5077, "3.1"),
+        )
+    if kind == "lab.ticket_key":
+        return about(
+            "The server now seals its tickets with another key, and can't open the ones it gave before. It happens when a "
+            "server is started again, or when another one behind the same name gets the connection.",
+            *([] if tls13 else [(5077, "3.1")]),
+        )
     if kind == "cert.issuer":
         return certificate_issuer(e)
     if kind == "cert.checked":
@@ -356,6 +430,14 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False) -> dict | None:
                 "take its first answer as the sign of that."
             )
             return about(text, (8446, "4.4.2.4"))
+        if tls13 and forgotten and e["program"] == "server":
+            text += (
+                "\n\nOn the first connection the server asked who the client was. It doesn't ask again, and Mbed TLS 4.1.2 "
+                "doesn't put the client's certificate in a TLS 1.3 ticket. So the program no longer knows which client this "
+                "is, only that it is one it gave a ticket to. A server that decides by the certificate must keep the "
+                "client's name with the ticket, or give no tickets. In TLS 1.2, Mbed TLS keeps the certificate in the ticket."
+            )
+            return about(text, (8446, "2.2"), (8446, "4.6.1"))
         return about(text)
     if kind == "tls.secret":
         return about(

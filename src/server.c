@@ -1,9 +1,12 @@
-/* The lab's server: one connection, one hello, then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA NAME CRT KEY [NAME CRT KEY]...
+/* The lab's server: one hello on one connection, or on a second one too, and
+ * then it ends (RUN-3).
+ *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
- * one of CLIENT_CA must have issued. */
+ * one of CLIENT_CA must have issued. TICKETS is none, for one connection
+ * without a ticket; keep, for two, where the first gives a ticket for the
+ * second; or lose, where the server has another key for its tickets by then. */
 #include "lab.h"
 
 #include <signal.h>
@@ -13,6 +16,7 @@
 
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/ssl_ticket.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
@@ -44,71 +48,28 @@ static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name
     return -1; /* Mbed TLS answers with the alert unrecognized_name */
 }
 
-int main(int argc, char **argv)
+/* The key that seals the tickets, which only the server has. */
+static int new_ticket_key(mbedtls_ssl_ticket_context *tickets)
 {
-    if (argc < 11 || (argc - 8) % 3 != 0 || (argc - 8) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
-        return 2;
-    }
-    signal(SIGPIPE, SIG_IGN);
-    const char *alpn[LAB_MAX_ALPN + 1];
-    lab_split(argv[3], alpn);
+    mbedtls_ssl_ticket_free(tickets);
+    mbedtls_ssl_ticket_init(tickets);
+    return mbedtls_ssl_ticket_setup(tickets, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256, 3600);
+}
 
-    mbedtls_net_context listener, conn;
-    mbedtls_ssl_config conf;
+/* One connection: takes it, shakes hands and answers. */
+static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *conf)
+{
+    mbedtls_net_context conn;
     mbedtls_ssl_context ssl;
-    mbedtls_net_init(&listener);
     mbedtls_net_init(&conn);
-    mbedtls_ssl_config_init(&conf);
     mbedtls_ssl_init(&ssl);
-    if (psa_crypto_init() != PSA_SUCCESS) {
-        return lab_fail("psa_crypto_init", 0);
-    }
-    int ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                          MBEDTLS_SSL_PRESET_DEFAULT);
-    if (ret != 0) {
-        return lab_fail("config", ret);
-    }
-    for (int i = 8; i < argc; i += 3) {
-        host_t *h = &hosts[n_hosts++];
-        h->name = argv[i];
-        mbedtls_x509_crt_init(&h->crt);
-        mbedtls_pk_init(&h->key);
-        if ((ret = mbedtls_x509_crt_parse_file(&h->crt, argv[i + 1])) != 0 ||
-            (ret = mbedtls_pk_parse_keyfile(&h->key, argv[i + 2], NULL)) != 0) {
-            return lab_fail(h->name, ret);
-        }
-    }
     chosen = hosts[0].name;
-    if (lab_set_version(&conf, argv[2]) != 0 || lab_set_suites_and_groups(&conf, argv[4], argv[5]) != 0) {
-        return 2;
-    }
-    mbedtls_x509_crt client_ca;
-    mbedtls_x509_crt_init(&client_ca);
-    if (strcmp(argv[6], "no") != 0) {
-        if ((ret = mbedtls_x509_crt_parse_file(&client_ca, argv[7])) != 0) {
-            return lab_fail("client ca", ret);
-        }
-        mbedtls_ssl_conf_ca_chain(&conf, &client_ca, NULL);
-        mbedtls_ssl_conf_authmode(&conf, strcmp(argv[6], "optional") == 0 ? MBEDTLS_SSL_VERIFY_OPTIONAL
-                                                                          : MBEDTLS_SSL_VERIFY_REQUIRED);
-    }
-    mbedtls_ssl_conf_sni(&conf, on_sni, NULL);
-    if ((ret = mbedtls_ssl_conf_own_cert(&conf, &hosts[0].crt, &hosts[0].key)) != 0 ||
-        (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0)) {
-        return lab_fail("config", ret);
-    }
-    lab_observe_conf(&conf, 4);
-    if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0) {
+    int ret;
+    if ((ret = mbedtls_ssl_setup(&ssl, conf)) != 0) {
         return lab_fail("setup", ret);
     }
     lab_observe_ssl(&ssl);
-
-    if ((ret = mbedtls_net_bind(&listener, NULL, argv[1], MBEDTLS_NET_PROTO_TCP)) != 0) {
-        return lab_fail("bind", ret);
-    }
-    lab_event("lab.listening", "port", argv[1], NULL);
-    if ((ret = mbedtls_net_accept(&listener, &conn, NULL, 0, NULL)) != 0) {
+    if ((ret = mbedtls_net_accept(listener, &conn, NULL, 0, NULL)) != 0) {
         return lab_fail("accept", ret);
     }
     mbedtls_ssl_set_bio(&ssl, &conn, mbedtls_net_send, mbedtls_net_recv, NULL);
@@ -146,6 +107,90 @@ int main(int argc, char **argv)
     lab_event("app.answer", "text", answer, NULL);
     mbedtls_ssl_close_notify(&ssl);
     lab_close(&conn);
+    mbedtls_ssl_free(&ssl);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 12 || (argc - 9) % 3 != 0 || (argc - 9) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+        return 2;
+    }
+    signal(SIGPIPE, SIG_IGN);
+    const char *alpn[LAB_MAX_ALPN + 1];
+    lab_split(argv[3], alpn);
+
+    mbedtls_net_context listener;
+    mbedtls_ssl_config conf;
+    mbedtls_net_init(&listener);
+    mbedtls_ssl_config_init(&conf);
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        return lab_fail("psa_crypto_init", 0);
+    }
+    int ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                          MBEDTLS_SSL_PRESET_DEFAULT);
+    if (ret != 0) {
+        return lab_fail("config", ret);
+    }
+    for (int i = 9; i < argc; i += 3) {
+        host_t *h = &hosts[n_hosts++];
+        h->name = argv[i];
+        mbedtls_x509_crt_init(&h->crt);
+        mbedtls_pk_init(&h->key);
+        if ((ret = mbedtls_x509_crt_parse_file(&h->crt, argv[i + 1])) != 0 ||
+            (ret = mbedtls_pk_parse_keyfile(&h->key, argv[i + 2], NULL)) != 0) {
+            return lab_fail(h->name, ret);
+        }
+    }
+    if (lab_set_version(&conf, argv[2]) != 0 || lab_set_suites_and_groups(&conf, argv[4], argv[5]) != 0) {
+        return 2;
+    }
+    mbedtls_x509_crt client_ca;
+    mbedtls_x509_crt_init(&client_ca);
+    if (strcmp(argv[6], "no") != 0) {
+        if ((ret = mbedtls_x509_crt_parse_file(&client_ca, argv[7])) != 0) {
+            return lab_fail("client ca", ret);
+        }
+        mbedtls_ssl_conf_ca_chain(&conf, &client_ca, NULL);
+        mbedtls_ssl_conf_authmode(&conf, strcmp(argv[6], "optional") == 0 ? MBEDTLS_SSL_VERIFY_OPTIONAL
+                                                                          : MBEDTLS_SSL_VERIFY_REQUIRED);
+    }
+    mbedtls_ssl_conf_sni(&conf, on_sni, NULL);
+    if ((ret = mbedtls_ssl_conf_own_cert(&conf, &hosts[0].crt, &hosts[0].key)) != 0 ||
+        (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0)) {
+        return lab_fail("config", ret);
+    }
+    lab_observe_conf(&conf, 4);
+    mbedtls_ssl_ticket_context tickets;
+    mbedtls_ssl_ticket_init(&tickets);
+    int again = strcmp(argv[8], "none") != 0;
+    if (again) {
+        if ((ret = new_ticket_key(&tickets)) != 0) {
+            return lab_fail("ticket key", ret);
+        }
+        mbedtls_ssl_conf_session_tickets_cb(&conf, mbedtls_ssl_ticket_write, mbedtls_ssl_ticket_parse, &tickets);
+    }
+
+    if ((ret = mbedtls_net_bind(&listener, NULL, argv[1], MBEDTLS_NET_PROTO_TCP)) != 0) {
+        return lab_fail("bind", ret);
+    }
+    lab_event("lab.listening", "port", argv[1], NULL);
+    if ((ret = answer_one(&listener, &conf)) != 0) {
+        return ret;
+    }
+    if (again) {
+        lab_event("lab.reconnect", NULL);
+        if (strcmp(argv[8], "lose") == 0) {
+            if ((ret = new_ticket_key(&tickets)) != 0) {
+                return lab_fail("ticket key", ret);
+            }
+            lab_event("lab.ticket_key", NULL);
+        }
+        if ((ret = answer_one(&listener, &conf)) != 0) {
+            return ret;
+        }
+    }
     lab_event("lab.done", NULL);
     return 0;
 }

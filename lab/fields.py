@@ -139,6 +139,12 @@ def extensions(data: Bytes, sender: str) -> dict:
                 if sender != "HelloRetryRequest":
                     shares.part(2)
             fields["key_share"] = ", ".join(groups)
+        elif kind == 41 and sender == "ClientHello":  # TLS 1.3's tickets
+            fields["ticket"] = f"{len(body.part(2).part(2).data)} bytes"
+        elif kind == 41:
+            fields["resumed"] = True
+        elif kind == 35 and body:  # TLS 1.2's; an empty one says that the sender knows tickets
+            fields["ticket"] = f"{len(body.data)} bytes"
         elif kind == 10:
             fields["groups"] = [name(GROUPS, g) for g in body.part(2).numbers()]
         elif kind == 47:
@@ -224,6 +230,16 @@ def certificate_request(body: Bytes, tls13: bool) -> dict:
     return {"signature_algorithms": signatures, "authorities": common_names(body.part(2))}
 
 
+def new_session_ticket(body: Bytes, tls13: bool) -> dict:
+    fields = {"lifetime": f"{body.number(4)} s"}
+    if tls13:
+        fields |= {"age_add": body.number(4), "nonce": body.part(1).data.hex()}
+    fields["ticket"] = f"{len(body.part(2).data)} bytes"
+    if tls13:
+        body.part(2)  # its extensions
+    return fields
+
+
 def signature(body: Bytes) -> dict:
     return {"signature_algorithm": name(SIGNATURES, body.number(2)), "signature": body.part(2).data.hex()}
 
@@ -245,6 +261,8 @@ def decode(message: str, data: bytes, tls13: bool) -> dict:
         fields = extensions(body.part(2), message)
     elif message == "Certificate":
         fields = certificate(body, tls13)
+    elif message == "NewSessionTicket":
+        fields = new_session_ticket(body, tls13)
     elif message == "CertificateRequest":
         fields = certificate_request(body, tls13)
     elif message == "CertificateVerify":

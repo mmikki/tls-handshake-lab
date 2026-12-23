@@ -19,7 +19,7 @@ def arrows(directory):
 @pytest.mark.parametrize("choices", [
     {}, {"broken": "bad-signature"}, {"server_groups": "secp256r1"},
     {"client_auth": "required", "client_cert": "good"}, {"client_auth": "required", "client_cert": "expired"},
-    {"client_auth": "required"},
+    {"client_auth": "required"}, {"resume": "yes"},
 ], ids=str)  # fmt: skip
 def test_every_message_sent_is_one_arrow_in_order(tls, choices):
     directory, timeline = run(tls=tls, **choices)
@@ -71,6 +71,8 @@ STORY = (
     "cert.unfit",
     "cert.unchecked",
     "tls.sni",
+    "lab.reconnect",
+    "lab.ticket_key",
     "tls.connected",
     "app.request",
     "app.answer",
@@ -86,6 +88,9 @@ def runs():
         yield pytest.param({"tls": tls, "server_groups": "secp256r1"}, id=f"{tls}-other-group")
         yield pytest.param({"tls": tls, "ciphers": "aes128", "server_ciphers": "chacha20"}, id=f"{tls}-no-cipher")
         yield pytest.param({"tls": tls, "groups": "secp256r1", "server_groups": "secp384r1"}, id=f"{tls}-no-group")
+        for resume in ("yes", "lost"):
+            choices = {"tls": tls, "resume": resume, "client_auth": "required", "client_cert": "good"}
+            yield pytest.param(choices, id=f"{tls}-ticket-{resume}")
         yield pytest.param({"tls": tls, "sni": "none"}, id=f"{tls}-no-sni")
         yield pytest.param({"tls": tls, "trusts": "intermediate"}, id=f"{tls}-trusts-intermediate")
         for checks in ("no-name", "nothing"):
@@ -161,3 +166,18 @@ def test_a_check_left_out_shows_whose_certificate_it_was(tls, checks, label):
     assert (label, "it is for wrong.example", "rejected") in [
         (s["label"], s["detail"], s["style"]) for s in model["steps"]
     ]
+
+
+@each_version
+def test_a_server_that_forgets_the_client_is_explained(tls):
+    directory, _ = run(tls=tls, resume="yes", client_auth="required", client_cert="good")
+    model, _ = arrows(directory)
+    done = [
+        s
+        for s in model["steps"]
+        if s["record"]["attributes"].get("event") == "tls.connected" and s["source"] == "server"
+    ]
+    said = ["no longer knows which client" in " ".join(s["about"]["text"]) for s in done]
+    assert said == [False, tls == "1.3"]
+    shown = [s["label"] for s in for_the_lab(model)["steps"] if s["group"] == ""]
+    assert shown.count("connects again") == 1

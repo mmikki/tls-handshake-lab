@@ -82,10 +82,10 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | partial: each is a choice in the web application and on the command line; the client's check of a wrong usage can't be shown yet |
 | CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | partial: the TLS version, the ciphers, the groups, the ALPN order, whether it asks for a client certificate, and which CAs it trusts for one; not other hosts |
 | CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | partial: all of it but offering several TLS versions at once (`lab/scenario.py`, `tests/test_run.py`) |
-| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | partial: seventeen (`lab/scenario.py`, `tests/test_web.py`) |
+| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | partial: twenty (`lab/scenario.py`, `tests/test_web.py`) |
 | CFG-7 | M | A scenario is saved as one readable file (YAML or JSON) that can be shared, put in git, and run without the web application (RUN-4). | done: JSON, checked against the lab's choices (`lab/scenario.py`, `tests/test_scenario.py`) |
 | CFG-8 | S | The web application warns about a setup that can't work before running it, such as no cipher suite in common, but still lets the learner run it to see the failure. | planned |
-| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | partial: HelloRetryRequest (`tests/test_run.py`) |
+| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | partial: HelloRetryRequest and resumption with a ticket (`tests/test_run.py`, `tests/test_resumption.py`); not session IDs, or a pre-shared key of one's own |
 
 ### 4.2 Running it (the containers)
 
@@ -103,9 +103,9 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | TLS-1 | M | Mbed TLS is pinned to an upstream release. The project's changes to it are a series of patches, applied at build time, each small and explained. Moving to a newer release means rebasing the patches, with the tests run again. | done: pinned, with one patch |
-| TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | partial: [done for TLS 1.3 and 1.2](what-mbedtls-shows.md), not for mutual TLS or resumption |
+| TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | partial: [done for TLS 1.3 and 1.2](what-mbedtls-shows.md), with mutual TLS and resumption; not for a pre-shared key of one's own |
 | TLS-3 | M | **Handshake states:** every step of the handshake state machine, for TLS 1.3 and TLS 1.2, on both sides, is an event with the state left and the state entered. | partial: as state numbers, without names |
-| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | partial: every message of the lab's handshakes, with its fields and bytes (`tests/test_fields.py`); not CertificateRequest or NewSessionTicket |
+| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | partial: every message of the lab's handshakes, with its fields and bytes (`tests/test_fields.py`) |
 | TLS-5 | M | **Decisions:** where a side chooses, the event says what it chose and from what: the version, the cipher suite, the group, the certificate (by SNI), the ALPN protocol, and the signature algorithm. | planned |
 | TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | partial: the chain, each issuer tried, and the result |
 | TLS-7 | M | **Alerts:** every alert sent or received is an event, with its level, its description, and the check or step that caused it. | planned |
@@ -137,7 +137,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | partial: four lessons on the page, two of them with a client that doesn't check, and the rest as choices; the client's check of a wrong usage can't be shown yet |
 | LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | done: two lessons on the page, and the untrusted one as a choice (`tests/test_run.py`) |
 | LES-6 | S | **TLS 1.2 and TLS 1.3 compared:** the same setup in both, side by side (VIS-6). | done: a button on the page (`tests/test_web.py`) |
-| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | partial: HelloRetryRequest, as a lesson |
+| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | partial: HelloRetryRequest and resumption, as four lessons |
 
 ## 5. Security
 

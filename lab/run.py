@@ -108,13 +108,14 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     *numbers(setup["server_ciphers"], setup["server_groups"]),
                     setup["client_auth"] or "no",
                     "/certs/devices.crt",
+                    {"": "none", "yes": "keep", "lost": "lose"}[setup["resume"]],
                     *hosts,
                 ),
                 stderr=server_log,
             )
             wait_for(logs["server"], '"lab.listening"', server)
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
-                                     ca, *names, setup["alpn"], *numbers(setup["ciphers"], setup["groups"]), *own), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     ca, *names, setup["alpn"], *numbers(setup["ciphers"], setup["groups"]), *own, "again" if setup["resume"] else "once"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
     finally:
         # The client first: it uses the server's network.
@@ -134,6 +135,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         title += f": {BROKEN[setup['broken']]}"
     if setup["checks"]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
+    if setup["resume"]:
+        title += ", twice"
     write_report(timeline, title, directory, tls)
     return directory, timeline
 

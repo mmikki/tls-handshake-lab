@@ -14,9 +14,14 @@ NOT_REACHED = "it didn't get that far"
 
 
 def facts(timeline: list[dict]) -> dict[str, str]:
-    """What came of a run, by what the page calls it."""
-    client = messages(timeline, "client")
-    sent = [m for program in ("client", "server") for m in messages(timeline, program) if m["way"] == "sent"]
+    """What came of a run, by what the page calls it. Of a run that connects
+    twice, what is counted is the second connection."""
+    said = {program: messages(timeline, program) for program in ("client", "server")}
+    last = max((m["connection"] for told in said.values() for m in told), default=1)
+    client = [m for m in said["client"] if m["connection"] == last]
+    sent = [m for told in said.values() for m in told if m["way"] == "sent" and m["connection"] == last]
+    again = next((i for i, e in enumerate(timeline) if (e["event"], e["program"]) == ("lab.reconnect", "client")), 0)
+    checked = sum((e["event"], e["program"]) == ("cert.checked", "client") for e in timeline[again:])
     failed = [e for e in timeline if e["event"] == "lab.failed"]
     request = next((i for i, m in enumerate(client) if (m["way"], m["message"]) == ("sent", "ApplicationData")), None)
     before = client[:request] if request is not None else []
@@ -26,9 +31,9 @@ def facts(timeline: list[dict]) -> dict[str, str]:
     size = {p: sum(len(m["bytes"]) for m in handshake if m["program"] == p) for p in ("client", "server")}
     clear = dict.fromkeys(m["message"] for m in sorted(sent, key=lambda m: m["t"]) if not m["encrypted"])
     hello = next((m["fields"] for m in client if m["message"] == "ServerHello"), {})
-    connected = next((e for e in timeline if e["event"] == "tls.connected"), None)
+    connected = next((e for e in timeline[again:] if e["event"] == "tls.connected"), None)
     fatal = [m for m in sent if m["fields"].get("alert_level") == "fatal"]
-    answered = any(e["event"] == "app.answer" and e["program"] == "client" for e in timeline)
+    answered = any(e["event"] == "app.answer" and e["program"] == "client" for e in timeline[again:])
     return {
         "The outcome": "the client got its answer" if answered else "it failed: "
         + "; ".join(f"{e['program']}: {e['error']}" for e in failed),
@@ -38,6 +43,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
         or "none",
         "Round trips before the client's request": str(waits) if request is not None else NOT_REACHED,
         "Bytes of handshake messages": f"{size['client']} from the client, {size['server']} from the server",
+        "Certificates the client checked": str(checked),
         "What anyone on the path can read": ", ".join(clear) or "nothing",
         "Cipher suite": hello.get("cipher_suite", NOT_REACHED),
         "Application protocol": (connected["alpn"] or "none") if connected else NOT_REACHED,

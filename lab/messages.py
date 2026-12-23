@@ -35,6 +35,14 @@ class Reader:
 
     def __init__(self, program: str):
         self.program = program
+        self.connection = 0
+        self.found: list[dict] = []
+        self._connect()
+
+    def _connect(self) -> None:
+        """A new connection: nothing of the one before is left."""
+        self.connection += 1
+        self.offered: str | None = None  # the session id of a ClientHello that has a ticket
         self.dump: tuple[float, str, int, bytes] | None = None  # a dump still being read
         self.writing = self.reading = DATA  # the content type of the encrypted record written or read
         self.encrypting = False
@@ -42,12 +50,15 @@ class Reader:
         self.clear: tuple | None = None  # a record as it came, until it's known whether it is encrypted
         self.tls13 = False
         self.retried = False  # whether the server has asked for another ClientHello
-        self.found: list[dict] = []
 
     def feed(self, event: dict) -> list[dict]:
         """The messages that one more event completes: none, for most."""
         if event["event"] == "mbedtls.debug":
             self._line(event["t"], event["text"])
+        elif event["event"] == "lab.reconnect":
+            found = self.finish()
+            self._connect()
+            return found
         found, self.found = self.found, []
         return found
 
@@ -140,9 +151,14 @@ class Reader:
             self.tls13 = fields.get("version") == "TLS 1.3"
             if fields.get("retry"):  # on the wire, a ServerHello with a fixed random
                 name, self.retried = "HelloRetryRequest", True
-        elif name == "ClientHello" and self.retried:
-            fields["after_retry"] = True
-        self.found.append({"t": t, "program": self.program, "way": way, "message": name, "encrypted": encrypted,
+            elif self.offered is not None and not fields.get("resumed"):
+                # In TLS 1.2, a server that resumes sends the client's session id back (RFC 5077, 3.4).
+                fields["resumed"] = not self.tls13 and fields.get("session_id") == self.offered
+        elif name == "ClientHello":
+            self.offered = fields.get("session_id", "") if "ticket" in fields else None
+            if self.retried:
+                fields["after_retry"] = True
+        self.found.append({"t": t, "program": self.program, "connection": self.connection, "way": way, "message": name, "encrypted": encrypted,
                            "bytes": data, "fields": fields})  # fmt: skip
 
 
