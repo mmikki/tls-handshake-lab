@@ -65,3 +65,7 @@ The TLS messages aren't events of their own. `lab/messages.py` rebuilds
 them from the `mbedtls.debug` lines, and `lab/fields.py` decodes them, for
 the diagram and the command line. Those lines are Mbed TLS's texts, and hold
 for the release that the lab pins.
+
+`lab/keys.py` reads the key schedule from the same lines, for the diagram:
+each secret, what it is made from, and with which label. `tls.secret` above
+has only those that Wireshark needs.

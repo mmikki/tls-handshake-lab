@@ -10,12 +10,12 @@ SECTIONS = {
     (5246, "7.4.4"): "Certificate Request", (5246, "7.4.6"): "Client Certificate", (5246, "7.4.8"): "Certificate Verify",
     (8446, "4.4.2"): "Certificate", (8446, "4.4.3"): "Certificate Verify",
     (8446, "4.4.4"): "Finished", (8446, "5.2"): "Record Payload Protection", (8446, "6.1"): "Closure Alerts",
-    (8446, "6.2"): "Error Alerts", (8446, "7.1"): "Key Schedule", (8446, "A.1"): "Client", (8446, "A.2"): "Server",
+    (8446, "6.2"): "Error Alerts", (8446, "7.1"): "Key Schedule", (8446, "7.3"): "Traffic Key Calculation", (8446, "A.1"): "Client", (8446, "A.2"): "Server",
     (8446, "D.4"): "Middlebox Compatibility Mode",
     (5246, "7.1"): "Change Cipher Spec Protocol", (5246, "7.2.1"): "Closure Alerts", (5246, "7.2.2"): "Error Alerts",
     (5246, "7.4.1.2"): "Client Hello", (5246, "7.4.1.3"): "Server Hello", (5246, "7.4.2"): "Server Certificate",
     (5246, "7.4.5"): "Server Hello Done", (5246, "7.4.9"): "Finished",
-    (5246, "8.1"): "Computing the Master Secret",
+    (5246, "6.3"): "Key Calculation", (5246, "8.1"): "Computing the Master Secret", (7627, "4"): "The Extended Master Secret",
     (8422, "5.4"): "Server Key Exchange", (8422, "5.7"): "Client Key Exchange",
     (8446, "2.2"): "Resumption and Pre-Shared Key (PSK)", (8446, "4.2.11"): "Pre-Shared Key Extension",
     (8446, "4.6.1"): "New Session Ticket Message", (8446, "C.4"): "Client Tracking Prevention",
@@ -444,11 +444,6 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool
             )
             return about(text, (8446, "2.2"), (8446, "4.6.1"))
         return about(text)
-    if kind == "tls.secret":
-        return about(
-            f"{e['name']}, one of the secrets the encryption keys are made from. Never show one in real use: the lab "
-            "does because its keys are thrown away.", (8446, "7.1") if tls13 else (5246, "8.1"),
-        )  # fmt: skip
     if kind == "app.request":
         return about(
             "The server has decrypted the request, and answers it in the protocol ALPN chose, or hello/1 without ALPN."
@@ -472,3 +467,80 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool
             "other may give another reason."
         )
     return None
+
+
+NEVER = "\n\nNever show one in real use. The lab does, because its keys are made for one run."
+
+
+def derived(e: dict, tls13: bool, resumed: bool) -> dict:
+    """What a secret or a set of keys is made of, and what for. `resumed` is
+    whether this connection goes on from an earlier one."""
+    name = e["name"]
+    if name == "handshake keys":
+        return about(
+            f"The {e['program']} now has the keys for the rest of the handshake: one for what the client sends, and one for "
+            "what the server sends.\n\nEach comes from the handshake secret, with a label (c hs traffic or s hs traffic) and a "
+            "hash of the two hellos. So the two sides get the same keys only if they saw the same hellos: someone on the "
+            "path who changed one breaks the handshake. From each of these secrets come a key and an IV, with the labels "
+            "key and iv." + NEVER, (8446, "7.1"), (8446, "7.3"),
+        )  # fmt: skip
+    if name == "application keys":
+        return about(
+            f"The {e['program']} now has the keys for the application's data. They come from the master secret, with the "
+            "labels c ap traffic and s ap traffic, and a hash of everything up to the server's Finished: the certificate "
+            "too, if there was one.\n\nThey aren't those of the handshake, so either set can be thrown away without the "
+            "other." + NEVER, (8446, "7.1"), (8446, "7.3"),
+        )  # fmt: skip
+    if name == "the connection's keys":
+        return about(
+            f"The {e['program']} cuts the keys from one long block, made from the master secret, the label key expansion "
+            "and both sides' random values: a key for each direction, then an IV for each. Those random values are fresh, "
+            "so the keys are too, even when the master secret is an old one.\n\nTLS 1.2 uses them for the Finished messages "
+            "and for the application's data. TLS 1.3 has a set for each." + NEVER, (5246, "6.3"),
+        )  # fmt: skip
+    if name == "early secret":
+        source = (
+            "from the ticket's secret, which only these two sides have. That is how a ticket proves who they are, without "
+            "certificates."
+            if resumed
+            else "from zeros, as the two share no secret from before. Anyone can compute this one, and nothing is "
+            "encrypted with it."
+        )
+        return about(f"The first step of TLS 1.3's key schedule. It is made {source}", (8446, "7.1"))
+    if name == "handshake secret":
+        return about(
+            "The key exchange comes in here: this is made from the early secret, and from what the two key shares give. "
+            "That shared secret never crosses the network, so whoever only listens can't go on from here.",
+            (8446, "7.1"),
+        )
+    if name == "master secret" and tls13:
+        return about(
+            "The last step of the chain. Nothing new goes in, only the handshake secret and zeros. The keys for the "
+            "application's data come from it.", (8446, "7.1"),
+        )  # fmt: skip
+    if name == "resumption master secret":
+        return about(
+            "What a later connection can go on from. It covers the whole handshake, to the client's Finished. The secret of "
+            "each ticket is made from it.", (8446, "7.1"), (8446, "4.6.1"),
+        )  # fmt: skip
+    if name == "ticket's secret":
+        return about(
+            "The secret that belongs to one ticket, from the resumption master secret and the ticket's own nonce. The client "
+            "keeps it beside the ticket. The server can find it again in the ticket, which only it can open.",
+            (8446, "4.6.1"),
+        )
+    if name == "premaster secret":
+        return about(
+            "What the two keys of the key exchange give. Both sides compute the same value, and it never crosses the "
+            "network.", (5246, "8.1"),
+        )  # fmt: skip
+    if resumed:
+        return about(
+            "The first connection's master secret, used again: the client kept it, and the server has it from the ticket. "
+            "So whoever learns it can read both connections.", (5246, "8.1"), (5077, "3.1"),
+        )  # fmt: skip
+    return about(
+        "Made from the premaster secret, with the label extended master secret and a hash of the handshake so far. Older "
+        "implementations use only the two random values instead of the hash, and that let an attacker give two connections "
+        "the same master secret.", (7627, "4"), (5246, "8.1"),
+    )  # fmt: skip

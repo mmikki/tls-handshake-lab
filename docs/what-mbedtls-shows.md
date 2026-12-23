@@ -28,7 +28,8 @@ certificate's chain was refused.
 | TLS-9 records | Each record's type, length and bytes, and when each side switches keys | Nothing |
 
 `lab/messages.py` rebuilds the messages from the debug output, and
-`lab/fields.py` decodes them.
+`lab/fields.py` decodes them. `lab/keys.py` reads the key schedule from it, and
+adds the labels.
 `tests/test_run.py` checks that what one side sent is, byte for byte, what
 the other received.
 
