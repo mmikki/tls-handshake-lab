@@ -6,6 +6,7 @@ import time
 import pytest
 import run as runner
 from certificates import KEYS
+from compare import facts
 from conftest import BOTH, each_version, find, run
 from messages import messages
 
@@ -93,8 +94,7 @@ def test_without_alpn_the_server_falls_back_to_hello_1(tls):
 
 @pytest.mark.parametrize("stuck", ["lab-client", "lab-server"])
 def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
-    """RUN-3: a run ends by itself, and leaves no container behind. That it
-    was a timeout isn't recorded yet."""
+    """RUN-3: a run ends by itself, says why, and leaves no container behind."""
     container = runner.container
 
     def hangs(name, network, certs, *command):
@@ -106,9 +106,26 @@ def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
     directory, timeline = run()
     assert time.monotonic() - began < 30
     assert not [e for e in timeline if e["event"] == "lab.done"]
-    assert '"outcome":"failed"' in (directory / "handshake.html").read_text()
+    program = stuck.removeprefix("lab-")
+    (late,) = find(timeline, "lab.timeout", program)
+    assert late["seconds"] == 3 and began + 3 < late["t"] < time.monotonic()
+    assert f"{program}: stopped after 3 seconds" in facts(timeline)["The outcome"]
+    page = (directory / "handshake.html").read_text()
+    assert '"outcome":"failed"' in page and "stopped: out of time" in page and "the lab stopped it" in page
     left = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True)
     assert directory.name not in left.stdout
+
+
+def test_only_the_program_that_hangs_was_stopped(monkeypatch):
+    """The client quits without a word, and the server waits for it in vain."""
+    container = runner.container
+
+    def quits(name, network, certs, *command):
+        return container(name, network, certs, *(("false",) if command[0] == "lab-client" else command))
+
+    monkeypatch.setattr(runner, "container", quits)
+    monkeypatch.setattr(runner, "TIMEOUT", 3)
+    assert [e["program"] for e in run()[1] if e["event"] == "lab.timeout"] == ["server"]
 
 
 LEAF, MIDDLE, ROOT, ANOTHER = "CN=api.example", "CN=Lab Intermediate", "CN=Lab Root", "CN=Another Root"

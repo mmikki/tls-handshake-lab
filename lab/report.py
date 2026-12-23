@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import explain
+from compare import failures
 from messages import messages
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -101,6 +102,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "handshake done", ", ".join(x for x in (e["version"], e["alpn"]) if x), True
     if kind in ("app.request", "app.answer"):
         return kind.removeprefix("app."), e["text"], True
+    if kind == "lab.timeout":
+        return "stopped: out of time", f"it hadn't ended after {e['seconds']} seconds", False
     if kind == "lab.failed":
         return f"{e['what']} failed", e["error"], False
     return None
@@ -149,7 +152,7 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] != "mbedtls.debug" and "t" in e:
-            level = "error" if e["event"] == "lab.failed" else "info"
+            level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program")}
             now = connection[e["program"]]
             about = explain.event(e, tls13, now in asked, now in resumed and now - 1 in asked)
@@ -164,7 +167,7 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str) ->
     """Writes the journal and the diagram, and returns the diagram's path."""
     steps = story(timeline, tls == "1.3")
     path, page = directory / "run.db", directory / "handshake.html"
-    failed = [f"{e['program']}: {e['error']}" for e in timeline if e["event"] == "lab.failed"]
+    failed = failures(timeline)
     done = sum(e["event"] == "lab.done" for e in timeline)
     journal = Journal(path)
     try:

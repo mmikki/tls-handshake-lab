@@ -455,6 +455,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool
         )
     if kind == "app.answer":
         return about("The client has decrypted the answer. The transaction is done, and what's left is to close it.")
+    if kind == "lab.timeout":
+        return about(
+            f"The {e['program']} was still running after {e['seconds']} seconds, so the lab stopped it. It was waiting for "
+            "something that never came. TLS has no time limit of its own over TCP: a program must set one, or whoever "
+            "connects and says nothing keeps it waiting."
+        )
     if kind == "lab.failed" and e["code"] == "-0x7280":
         return about(
             "The other side closed the connection without an alert, so this side can't tell why. An attacker who cuts the "
