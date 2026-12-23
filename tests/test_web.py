@@ -132,7 +132,7 @@ def test_nothing_but_diagrams_is_served(lab, path):
 def test_a_runs_keys_and_logs_are_not_served(lab):
     where = urllib.parse.urlsplit(start(lab, {})[0].headers["Location"]).path
     assert ask(lab, "GET", where)[0].status == 200
-    for file in ("events.jsonl", "certs", "certs/api.example.key", "run.db"):
+    for file in ("events.jsonl", "keys.log", "certs", "certs/api.example.key", "run.db"):
         assert (web.RUNS / where.split("/")[2] / file).exists()
         assert ask(lab, "GET", f"{where}/{file}")[0].status == 404
 
@@ -240,3 +240,17 @@ def test_a_run_of_another_version_of_the_lab_is_explained(lab, tmp_path, monkeyp
     for path in (f"/runs/{ident}", f"/compare/{ident}/{ident}"):
         answer, text = ask(lab, "GET", path)
         assert answer.status == 400 and "another version" in text
+
+
+def test_a_run_s_capture_can_be_saved(lab):
+    where = urllib.parse.urlsplit(start(lab, {})[0].headers["Location"]).path
+    link = re.search(r'href="([^"]+)">Open in Wireshark', ask(lab, "GET", where)[1])[1]
+    connection = http.client.HTTPConnection("127.0.0.1", lab.server_port, timeout=60)
+    connection.request("GET", link)
+    answer = connection.getresponse()
+    kept = web.RUNS / where.split("/")[2] / "capture.pcapng"
+    assert answer.status == 200 and answer.read() == kept.read_bytes()
+    assert answer.headers["Content-Disposition"].startswith("attachment")
+    connection.close()
+    kept.unlink()  # as in a run of an older version of the lab
+    assert ask(lab, "GET", link)[0].status == 404 and "Wireshark" not in ask(lab, "GET", where)[1]

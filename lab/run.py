@@ -12,7 +12,8 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
 Each run gets its own directory under runs/, with its certificates and keys, the
-sequence diagram (handshake.html) and events.jsonl. The keys are made for the
+sequence diagram (handshake.html), events.jsonl, and capture.pcapng for
+Wireshark. The keys are made for the
 run and never used again (SEC-2).
 """
 
@@ -32,6 +33,7 @@ from certificates import BROKEN, HOSTS, Certificates, make_certificates
 from messages import messages
 from report import write_report
 from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, SUITES, UNSAID, checked, dump, load
+from wireshark import CAPTURE, write_capture
 
 ROOT = Path(__file__).parents[1]
 # The tests keep their runs elsewhere, so that they can delete them.
@@ -161,6 +163,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["resume"]:
         title += ", twice"
+    write_capture(timeline, directory)
     write_report(timeline, title, directory, tls)
     return directory, timeline
 
@@ -193,6 +196,7 @@ def main() -> int:
         print(f"{(t - start) * 1000:7.1f} ms  {line}")
     where = os.path.relpath(directory, ROOT)
     print(f"\nThe sequence diagram: {where}/handshake.html\nAll {len(timeline)} events: {where}/events.jsonl")
+    print(f"For Wireshark, with its keys: {where}/{CAPTURE}")
     return 0 if sum(e["event"] == "lab.done" for e in timeline) == 2 else 1
 
 
