@@ -1,0 +1,66 @@
+# The events of a run
+
+Each run keeps what its client and server recorded in
+`runs/<run>/events.jsonl`: one JSON object a line, in the order of their
+times. `tests/test_events.py` fails if this page and the runs differ.
+
+The format has no version number yet (QUA-4), and can change with the lab.
+
+## Fields of every event
+
+| Field | Meaning |
+|---|---|
+| program | `client` or `server` |
+| event | The event's name, from the tables below |
+| t | Seconds, as a number, by the computer's monotonic clock. Both programs read the same clock, so their times can be compared, but only within a run. `lab.text` has none |
+
+Other fields are text, unless they are said to be numbers. Bytes are in
+hexadecimal.
+
+## The handshake
+
+| Event | Fields | When |
+|---|---|---|
+| `tls.state` | `left`, `entered` | A step of the handshake moved Mbed TLS from one state to another. Both are numbers, those of `mbedtls_ssl_states` in Mbed TLS's `ssl.h` |
+| `tls.sni` | `asked`, `chosen` | The server read the name that the client asks for, and chose a host's certificate. `chosen` is empty if it has none. After a HelloRetryRequest it comes twice, and without SNI not at all |
+| `tls.secret` | `name`, `client_random`, `secret` | A secret was derived. `name` is as in Wireshark's key log, such as `SERVER_HANDSHAKE_TRAFFIC_SECRET`; `CLIENT_RANDOM` is TLS 1.2's master secret |
+| `tls.connected` | `version`, `cipher_suite`, `alpn` | This side has finished its handshake. `alpn` is empty if no protocol was agreed |
+
+## The certificates
+
+Names are the certificates' subjects, such as `CN=Lab Root`. `flags` is a
+number, Mbed TLS's `MBEDTLS_X509_BADCERT_*` added up, and 0 when nothing is
+wrong; `problems` is the same in words.
+
+| Event | Fields | When |
+|---|---|---|
+| `cert.issuer` | `subject`, `issuer`, `candidate`, `source`, `result` | One certificate was considered as the issuer of `subject`, whose issuer should be `issuer`. `source` is `trusted` or `sent`. `result` is `issuer`, or why it isn't: `other name`, `not allowed to sign`, `chain too long`, `bad signature`, `out of date`. When none is left, it is `no issuer found`, and `candidate` and `source` are empty. From [patch 0001](../patches/0001-report-each-issuer-considered.patch) |
+| `cert.checked` | `depth`, `flags`, `subject`, `issuer`, `problems`, `expected` | A certificate was checked, from the root down to `depth` 0, a number. `expected` is the name that the server's certificate must have, on the client and at depth 0 only, and empty if the client doesn't check it |
+| `cert.unfit` | `flags`, `problems` | The peer's certificate isn't for this use. Mbed TLS checks that after the rest |
+| `cert.unchecked` | `skipped` | The client left out a check, because the setup says so: the `name`, or `everything` |
+
+## The request and the answer
+
+| Event | Fields | When |
+|---|---|---|
+| `app.request` | `text` | The client sent its request, or the server read it |
+| `app.answer` | `text` | The server sent its answer, or the client read it |
+
+## The programs
+
+| Event | Fields | When |
+|---|---|---|
+| `lab.listening` | `port` | The server is ready for the client |
+| `lab.reconnect` | | This side goes on to the second connection |
+| `lab.ticket_key` | | The server has replaced the key of its tickets, and can't open the old ones |
+| `lab.failed` | `what`, `code`, `error` | This side gave up: at what, with Mbed TLS's error code, and that error in words |
+| `lab.done` | | This side has finished without an error |
+| `lab.text` | `text` | A line of output that isn't an event, such as an error from Podman |
+| `mbedtls.debug` | `level`, `line`, `file`, `text` | A line of Mbed TLS's own debug output, with its level and the line and file of its source. `level` and `line` are numbers |
+
+## The messages
+
+The TLS messages aren't events of their own. `lab/messages.py` rebuilds
+them from the `mbedtls.debug` lines, and `lab/fields.py` decodes them, for
+the diagram and the command line. Those lines are Mbed TLS's texts, and hold
+for the release that the lab pins.

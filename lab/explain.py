@@ -57,6 +57,11 @@ def client_hello(f: dict, tls13: bool) -> dict:
             f"\n\nALPN offers the application protocols it speaks, in its order of preference: {f['alpn']}. "
             "So the two agree on a protocol without an extra round trip."
         )
+    else:
+        text += (
+            "\n\nThere is no ALPN in it, so the two agree on no application protocol. Each must already know what the other "
+            "speaks: this server falls back to hello/1."
+        )
     if tls13:
         text += (
             f"\n\nThe key share ({f.get('key_share', 'none')}) is a guess: the client sends its public key at once, for "
@@ -299,7 +304,7 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
     if name == "ApplicationData":
         what = "request" if sender == "client" else "answer"
         return about(
-            f"The {what} itself, in the protocol ALPN chose. An observer sees only that something of this size was sent.",
+            f"The {what} itself, in the protocol ALPN chose, or hello/1 without ALPN. An observer sees only that something of this size was sent.",
             *([(8446, "5.2")] if tls13 else []),
         )  # fmt: skip
     return None
@@ -445,7 +450,9 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool
             "does because its keys are thrown away.", (8446, "7.1") if tls13 else (5246, "8.1"),
         )  # fmt: skip
     if kind == "app.request":
-        return about("The server has decrypted the request, and answers it in the protocol ALPN chose.")
+        return about(
+            "The server has decrypted the request, and answers it in the protocol ALPN chose, or hello/1 without ALPN."
+        )
     if kind == "app.answer":
         return about("The client has decrypted the answer. The transaction is done, and what's left is to close it.")
     if kind == "lab.failed" and e["code"] == "-0x7280":

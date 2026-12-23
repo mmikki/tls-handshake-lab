@@ -1,6 +1,10 @@
 """The lab's runs, and what Mbed TLS shows of them, in TLS 1.3 and 1.2."""
 
+import subprocess
+import time
+
 import pytest
+import run as runner
 from certificates import KEYS
 from conftest import BOTH, each_version, find, run
 from messages import messages
@@ -76,6 +80,35 @@ def test_nothing_in_common_ends_in_the_right_alert(tls, sni, alpn, alert):
     assert sent_and_received(timeline, "server", "client") == [alert]
     assert find(timeline, "lab.failed", "client") and find(timeline, "lab.failed", "server")
     assert not find(timeline, "tls.connected", "client")
+
+
+@each_version
+def test_without_alpn_the_server_falls_back_to_hello_1(tls):
+    _, timeline = run(alpn="none", tls=tls)
+    hello = next(m for m in messages(timeline, "client") if m["message"] == "ClientHello")
+    assert "alpn" not in hello["fields"]
+    assert [find(timeline, "tls.connected", p)[0]["alpn"] for p in ("client", "server")] == ["", ""]
+    assert find(timeline, "app.answer", "client")[0]["text"] == "hello world from api.example"
+
+
+@pytest.mark.parametrize("stuck", ["lab-client", "lab-server"])
+def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
+    """RUN-3: a run ends by itself, and leaves no container behind. That it
+    was a timeout isn't recorded yet."""
+    container = runner.container
+
+    def hangs(name, network, certs, *command):
+        return container(name, network, certs, *(("sleep", "60") if command[0] == stuck else command))
+
+    monkeypatch.setattr(runner, "container", hangs)
+    monkeypatch.setattr(runner, "TIMEOUT", 3)
+    began = time.monotonic()
+    directory, timeline = run()
+    assert time.monotonic() - began < 30
+    assert not [e for e in timeline if e["event"] == "lab.done"]
+    assert '"outcome":"failed"' in (directory / "handshake.html").read_text()
+    left = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True)
+    assert directory.name not in left.stdout
 
 
 LEAF, MIDDLE, ROOT, ANOTHER = "CN=api.example", "CN=Lab Intermediate", "CN=Lab Root", "CN=Another Root"

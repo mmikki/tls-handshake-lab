@@ -133,7 +133,7 @@ def test_a_runs_keys_and_logs_are_not_served(lab):
     where = urllib.parse.urlsplit(start(lab, {})[0].headers["Location"]).path
     assert ask(lab, "GET", where)[0].status == 200
     for file in ("events.jsonl", "certs", "certs/api.example.key", "run.db"):
-        assert (web.ROOT / where.strip("/") / file).exists()
+        assert (web.RUNS / where.split("/")[2] / file).exists()
         assert ask(lab, "GET", f"{where}/{file}")[0].status == 404
 
 
@@ -232,13 +232,11 @@ def test_only_a_run_of_the_lab_can_be_compared_with(lab, no_runs, wrong):
 
 def test_a_run_of_another_version_of_the_lab_is_explained(lab, tmp_path, monkeypatch):
     ident = "20260101-000000-00000000"
-    (tmp_path / "runs" / ident).mkdir(parents=True)
-    (tmp_path / "runs" / ident / "events.jsonl").write_text("")
-    (tmp_path / "runs" / ident / "handshake.html").write_text("")
-    (tmp_path / "runs" / ident / "setup.json").write_text(
-        web.dump(web.DEFAULTS).replace('"version": 1', '"version": 9')
-    )
-    monkeypatch.setattr(web, "ROOT", tmp_path)
+    (tmp_path / ident).mkdir(parents=True)
+    (tmp_path / ident / "events.jsonl").write_text("")
+    (tmp_path / ident / "handshake.html").write_text("")
+    (tmp_path / ident / "setup.json").write_text(web.dump(web.DEFAULTS).replace('"version": 1', '"version": 9'))
+    monkeypatch.setattr(web, "RUNS", tmp_path)
     for path in (f"/runs/{ident}", f"/compare/{ident}/{ident}"):
         answer, text = ask(lab, "GET", path)
         assert answer.status == 400 and "another version" in text

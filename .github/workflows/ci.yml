@@ -43,7 +43,7 @@ jobs:
           name: runs
           path: |
             build/check-tests.log
-            runs/*/events.jsonl
+            build/test-runs/*/events.jsonl
           if-no-files-found: ignore
           retention-days: 14
 
