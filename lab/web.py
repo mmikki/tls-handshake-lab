@@ -203,7 +203,7 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
 <fieldset class="both"><legend>The client's certificate, if it has one</legend><div class="sides">{fields(DEVICE)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
 {warning(foreseen(setup, in_both))}<button>Run the handshake</button> {both}
-<small>It takes a few seconds: two containers start, talk and are removed.</small></form>
+<small>It takes a few seconds: a container starts for each side, they talk, and are removed.</small></form>
 <form class="open" method="post" action="/open" enctype="multipart/form-data">
 <label for="file">Or open a setup you saved</label><input type="file" id="file" name="file" accept=".json" required>
 <button class="second">Open it</button> <small>A run's page saves its setup as a file, to keep or to share.

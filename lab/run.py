@@ -34,7 +34,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from certificates import BROKEN, Certificates
-from messages import messages
+from compare import worked
+from messages import PEERS, messages
 from report import write_report
 from scenario import (
     AUTHORITIES,
@@ -51,7 +52,7 @@ from scenario import (
     load,
     wanted,
 )
-from wireshark import CAPTURE, write_capture
+from wireshark import CAPTURE, sent, write_capture
 
 ROOT = Path(__file__).parents[1]
 # The tests keep their runs elsewhere, so that they can delete them.
@@ -60,6 +61,8 @@ RUNS = Path(os.environ.get("LAB_RUNS") or ROOT / "runs")
 IMAGE = os.environ.get("LAB_IMAGE") or "tls-handshake-lab-unsafe"
 PORT = "4433"
 TIMEOUT = 20
+# What the server does with early data, as its program takes it.
+EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once"}
 # Podman's own timer rounds to whole seconds, and can end up to a quarter of a second early.
 EARLY = 0.3
 
@@ -99,12 +102,33 @@ def numbers(ciphers: str, groups: str, psk: str) -> tuple[str, str]:
     return tuple(",".join(map(str, found)) or "-" for found in (suites, ids))
 
 
+def first_flight(timeline: list[dict], number: int) -> list[bytes]:
+    """The records that the client sent on a connection before the server had answered."""
+    connections, found = sent(timeline), []
+    for _, program, data in connections[number - 1] if len(connections) >= number else []:
+        if program != "client":
+            break
+        found.append(data)
+    return found
+
+
 def make_psks(directory: Path, psk: str) -> None:
     """Writes the key that each side has beforehand, and the identity it is for."""
     key = secrets.token_hex(32)
     (directory / "client.psk").write_text(f"device-1:{key}\n")
     identity = "device-2" if psk == "unknown" else "device-1"
     (directory / "server.psk").write_text(f"{identity}:{key if psk == 'same' else secrets.token_hex(32)}\n")
+
+
+def replay(name: str, server: str, records: list[bytes], log: Path) -> None:
+    """Someone on the path sends the client's records again (LES-8). It gets
+    nothing but them: no key, no certificate, not even the run's directory."""
+    with open(log, "w") as out:
+        subprocess.run(
+            [*closed(f"container:{server}"), "--interactive", "--name", name, IMAGE,
+             "python3", "/lab/attacker.py", "localhost", PORT],
+            input="".join(record.hex() + "\n" for record in records), text=True, stderr=out, check=False, timeout=2 * TIMEOUT,
+        )  # fmt: skip
 
 
 def wait_for(path: Path, text: str, process: subprocess.Popen) -> None:
@@ -155,12 +179,12 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     ))  # fmt: skip
     if setup["psk"]:
         make_psks(certs, setup["psk"])
-    server_name, client_name = f"lab-{ident}-server", f"lab-{ident}-client"
+    server_name, client_name, attacker_name = (f"lab-{ident}-{p}" for p in ("server", "client", "attacker"))
     # The server has no network but its own loopback, and the client joins it:
     # there is no route outside to close (SEC-1).
     # Each program's output goes to a file: at Mbed TLS's full debug level it
     # is more than a pipe holds, and a program that waits on a full pipe hangs.
-    logs = {name: directory / f"{name}.log" for name in ("server", "client")}
+    logs = {name: directory / f"{name}.log" for name in ("server", "client", "attacker")}
     own = ("/certs/device.crt", "/certs/device.key") if setup["client_cert"] else ("-", "-")
     host = wanted(setup)
     ca = "-" if setup["checks"] == "nothing" else "/certs/ca.crt"
@@ -187,6 +211,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     "ignore" if setup["broken"] == "wrong-usage-sent" else "mind",
                     "/certs/server.psk" if setup["psk"] else "-",
                     setup["no_alpn"] or "take",
+                    EARLY_DATA[setup["early"]],
                     *hosts,
                 ),
                 stderr=server_log,
@@ -195,18 +220,23 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             asked["client"] = time.monotonic()
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, setup["tls"],
                                      ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"]), *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
-                                     "/certs/client.psk" if setup["psk"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     "/certs/client.psk" if setup["psk"] else "-", "early" if setup["early"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+            if setup["early"] in ("replayed", "once"):
+                # The lab is the path here, and what it saw is what both programs say that they sent.
+                heard = [event for name in ("client", "server") for event in events(name, logs[name])]
+                if records := first_flight(heard, 2):
+                    replay(attacker_name, server_name, records, logs["attacker"])
             server.wait(timeout=2 * TIMEOUT)
         late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items()}
     finally:
         # The client first: it uses the server's network.
-        for name in (client_name, server_name):
+        for name in (attacker_name, client_name, server_name):
             subprocess.run(
                 ["podman", "rm", "--force", "--time", "0", "--ignore", name], check=False, capture_output=True
             )
         if server is not None:
             server.wait()
-    timeline = [event for name, log in logs.items() for event in events(name, log)]
+    timeline = [event for name, log in logs.items() if log.exists() for event in events(name, log)]
     for program, t in late.items():
         # One that had said how it ended had only its connection left to close.
         said = {e["event"] for e in timeline if e["program"] == program}
@@ -225,6 +255,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["resume"]:
         title += ", twice"
+    if setup["early"]:
+        title += f", with early data: {CHOICES['early'].options[setup['early']]}"
     write_capture(timeline, directory)
     write_report(timeline, title, directory, tls)
     return directory, timeline
@@ -248,20 +280,21 @@ def main() -> int:
     start = min((e["t"] for e in timeline if "t" in e), default=0)
     lines = []
     for e in timeline:
-        if e["event"] not in ("mbedtls.debug", "tls.state", "tls.secret"):
+        if e["event"] not in ("mbedtls.debug", "tls.state", "tls.secret", "wire.record"):
             rest = {k: v for k, v in e.items() if k not in ("t", "event", "program")}
-            lines.append((e.get("t", start), f"{e['program']:6}  {e['event']}  {rest}"))
-    for program, arrow in (("client", "client --> server"), ("server", "client <-- server")):
+            lines.append((e.get("t", start), f"{e['program']:8}  {e['event']}  {rest}"))
+    for program in PEERS:
         for m in messages(timeline, program):
             if m["way"] == "sent":
                 lock = "encrypted" if m["encrypted"] else "in the clear"
+                arrow = f"{m['peer']} <-- server" if program == "server" else f"{program} --> server"
                 lines.append((m["t"], f"{arrow}  {m['message']}  ({len(m['bytes'])} bytes, {lock})"))
     for t, line in sorted(lines):
         print(f"{(t - start) * 1000:7.1f} ms  {line}")
     where = os.path.relpath(directory, ROOT)
     print(f"\nThe sequence diagram: {where}/handshake.html\nAll {len(timeline)} events: {where}/events.jsonl")
     print(f"For Wireshark, with its keys: {where}/{CAPTURE}")
-    return 0 if sum(e["event"] == "lab.done" for e in timeline) == 2 else 1
+    return 0 if worked(timeline) else 1
 
 
 if __name__ == "__main__":

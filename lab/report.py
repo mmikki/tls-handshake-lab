@@ -2,7 +2,7 @@
 
 The harness draws a log event sent `to` or received `from` a peer as an
 arrow. This writes a run's events and messages into a journal of the
-harness's, in the order they happened by the clock the two programs share.
+harness's, in the order they happened by the clock that the programs share.
 The harness stamps a record with the time it is stored, so the events' own
 times are put in afterwards.
 """
@@ -17,9 +17,9 @@ from pathlib import Path
 import explain
 from causes import causes, unread
 from choices import choices
-from compare import failures
+from compare import failures, worked
 from keys import keys
-from messages import messages
+from messages import ATTACK, ATTACKER, PEERS, messages
 from records import records
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -29,10 +29,9 @@ try:
 except ImportError:
     sys.exit("The lab isn't set up: run scripts/setup.sh first.")
 
-PEER = {"client": "server", "server": "client"}
 # What the diagram shows beside a message. The rest is a click away.
 SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "signature_algorithm", "subjects",
-         "authorities", "psk", "ticket", "session", "resumed", "alert_level", "undecoded")  # fmt: skip
+         "authorities", "psk", "ticket", "early", "early_data", "session", "resumed", "alert_level", "undecoded")  # fmt: skip
 
 
 WITH = {"ticket": "with the ticket", "session id": "with the session's ID", "nothing": "with nothing to go on from"}
@@ -42,7 +41,7 @@ WITH = {"ticket": "with the ticket", "session id": "with the session's ID", "not
 # they are the harness's own four, in its order, with the lab's words.
 CHOICES, CHECKS, KEYS, INTERNAL = "connections", "events", "logs", "packets"
 DETAIL = {
-    "tls.sni": CHOICES, "tls.choice": CHOICES, "tls.psk": CHOICES, "tls.session": CHOICES,
+    "tls.sni": CHOICES, "tls.choice": CHOICES,     "tls.psk": CHOICES, "tls.session": CHOICES, "tls.ticket": CHOICES,
     "cert.issuer": CHECKS, "cert.check": CHECKS, "cert.checked": CHECKS,
     "lab.psk": KEYS, "tls.keys": KEYS, "tls.derived": KEYS,
     "tls.record": INTERNAL, "tls.state": INTERNAL,
@@ -62,7 +61,7 @@ WORDS = {
     "notes": [
         "Each arrow is one TLS message, whatever record carries it, and each box is something one side decided or checked. Time runs down.",
         "The messages, and what went wrong, are always shown. The boxes to tick above the diagram add the rest.",
-        "Times are from the clock that both programs share, and count from the first event.",
+        "Times are from the clock that the programs share, and count from the first event.",
         "A red arrow with a cross is an alert that ended the handshake.",
         "This page shows secrets on purpose: its keys were made for this run, and are never used again.",
     ],
@@ -74,7 +73,7 @@ def message_event(message: dict, cause: str | None = None) -> dict:
     event = {
         "level": "error" if fields.get("alert_level") == "fatal" else "info",
         "event": f"tls.{message['way']}",
-        "to" if message["way"] == "sent" else "from": PEER[message["program"]],
+        "to" if message["way"] == "sent" else "from": message["peer"],
         "message": message["message"],
         **({"cause": cause} if cause else {}),
         **{k: fields[k] for k in SHOWN if k in fields},
@@ -85,8 +84,8 @@ def message_event(message: dict, cause: str | None = None) -> dict:
     return event
 
 
-def sender(message: dict, program: str) -> str:
-    return program if message["way"] == "sent" else PEER[program]
+def sender(message: dict) -> str:
+    return message["program"] if message["way"] == "sent" else message["peer"]
 
 
 def common_name(name: str) -> str:
@@ -130,6 +129,18 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         )
     if kind == "lab.reconnect" and e["program"] == "client":
         return "connects again", WITH[e["with"]], True
+    if kind == "wire.copied":
+        return "sends a copy", f"of what the client sent first: {explain.counted(e['records'])}", True
+    if kind == "lab.no_early_data":
+        return "takes no early data now", "though it did before", True
+    if kind == "tls.ticket":
+        return "was this ticket used?", "yes: it isn't taken again" if e["result"] == "used before" else "no", True
+    if kind == "tls.early_data":
+        taken = e["result"] == "taken"
+        return f"early data {e['result']}", "" if taken else "it sends the request again", True
+    if kind == "app.order":
+        again = e["orders"] != "1"
+        return "does the order again" if again else "does the order", f"orders so far: {e['orders']}", not again
     if kind == "lab.forgot":
         return "forgets the sessions", "it was started again", True
     if kind == "tls.session":
@@ -161,6 +172,10 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "tls.record":
         label = f"{'sends' if e['way'] == 'sent' else 'reads'} a record: {e['type']}"
         size = f"{e['length']} byte{'' if e['length'] == 1 else 's'}"
+        if e.get("skipped"):
+            return label, f"{size}, skipped: early data", True
+        if not e["holds"] and not e["keys"]:
+            return label, f"{size}, encrypted", True
         if not e["holds"]:  # it may not have been encrypted with them, or at all
             return label, f"{size}, can't be opened with the {e['keys'].removeprefix('the ')}", True
         return label, f"{size}, {e['keys'] or 'in the clear'}", True
@@ -169,7 +184,7 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "tls.connected":
         return "handshake done", ", ".join(x for x in (e["version"], e["alpn"]) if x), True
     if kind in ("app.request", "app.answer"):
-        return kind.removeprefix("app."), e["text"], True
+        return ("early " if e.get("early") else "") + kind.removeprefix("app."), e["text"], True
     if kind == "lab.timeout":
         return "stopped: out of time", f"it hadn't ended after {e['seconds']} seconds", False
     if kind == "lab.failed":
@@ -180,7 +195,9 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
 def for_the_lab(model: dict) -> dict:
     """The harness's diagram, in the lab's words, and with the lab's groups."""
     for participant in model["participants"]:
-        participant["role"] = f"TLS {participant['id']}"
+        participant["role"] = (
+            "on the path, without keys" if participant["id"] == ATTACKER else f"TLS {participant['id']}"
+        )
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
     for step in model["steps"]:
         event = {"program": step["source"], **step["record"]["attributes"]}
@@ -198,7 +215,8 @@ def for_the_lab(model: dict) -> dict:
 def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]]:
     """(time, program, event) for each step worth showing, in order. `tls` is
     the version that the two sides agree on, or None."""
-    told = [m for program in PEER for m in messages(timeline, program)]
+    told = [m for program in PEERS for m in messages(timeline, program)]
+    early = {m["connection"] for m in told if m["message"] == "ClientHello" and "early_data" in m["fields"]}
     offered = {m["connection"]: m["fields"].get("versions", "") for m in told if m["message"] == "ClientHello"}
     tls13 = tls == "1.3" or (tls is None and "TLS 1.3" in offered.get(1, ""))
     why = causes(timeline)
@@ -210,19 +228,21 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     refused = any(e["event"] == "tls.no_alpn" for e in timeline)  # a client without ALPN
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
-    for m, (_, program, event) in zip(told, steps, strict=True):
+    for m, (_, _, event) in zip(told, steps, strict=True):
         fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
-                  "no_version": tls is None, "hosts": hosts, "refused": refused}  # fmt: skip
-        event["about"] = explain.message(event["message"], sender(m, program), fields, tls13)
+                  "no_version": tls is None, "early_offered": m["connection"] in early, "hosts": hosts, "refused": refused}  # fmt: skip
+        event["about"] = explain.message(event["message"], sender(m), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
-    connection = dict.fromkeys(PEER, 1)
+    connection = dict.fromkeys(PEERS, 1)
     # Whom the certificates are for: without a list of names, the subject says it.
     shown = [m["fields"].get("names") or m["fields"].get("subjects", "").partition(", ")[0]
              for m in told if m["message"] == "Certificate" and m["program"] == "client"]  # fmt: skip
     for e in timeline:
         if e["event"] == "lab.reconnect":
             connection[e["program"]] += 1
+        if (e["program"], connection[e["program"]]) == ("server", ATTACK):
+            e = {**e, "attacked": True}
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] == "tls.sni" and by_key:
@@ -236,9 +256,9 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
         ):
             e = {**e, "made_up": True}
         # The secrets are told with where they come from, by keys() below.
-        if e["event"] not in ("mbedtls.debug", "tls.secret") and "t" in e:
+        if e["event"] not in ("mbedtls.debug", "tls.secret", "wire.record") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
-            fields = {k: v for k, v in e.items() if k not in ("t", "program")}
+            fields = {k: v for k, v in e.items() if k not in ("t", "program", "attacked")}
             now = connection[e["program"]]
             forgotten = (
                 "key" if by_key and now in resumed else "certificate" if now in resumed and now - 1 in asked else ""
@@ -248,11 +268,11 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     for e in choices(timeline):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.choice(e, tls13)}))
-    for e in (k for program in PEER for k in keys(timeline, program)):
+    for e in (k for program in ("client", "server") for k in keys(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         about = explain.derived(e, tls13, e["connection"] in resumed, by_key)
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": about}))
-    for e in (r for program in PEER for r in records(timeline, program)):
+    for e in (r for program in PEERS for r in records(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.record(e, tls13)}))
     for _, _, event in steps:
@@ -266,13 +286,13 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
     steps = story(timeline, tls)
     path, page = directory / "run.db", directory / "handshake.html"
     failed = failures(timeline)
-    done = sum(e["event"] == "lab.done" for e in timeline)
+    programs = [p for p in PEERS if any(e["program"] == p for e in timeline)] or list(PEERS)[:2]
     journal = Journal(path)
     try:
         times = {}
         journal.start_test(title)
         first = steps[0][0] if steps else time.monotonic()
-        for program in PEER:
+        for program in programs:
             started = journal.append("lifecycle", "dut.started", channel=program, attributes={"run": 1})
             times[started.seq] = first
         times[journal.append("lifecycle", "test.call_started").seq] = first
@@ -281,7 +301,7 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
                 journal.append("message", "log.event", channel=program, direction="inbound", attributes=event).seq
             ] = t
         times[journal.append("lifecycle", "test.call_finished").seq] = steps[-1][0] if steps else first
-        journal.finish_test("passed" if done == 2 else "failed", "; ".join(failed) or None)
+        journal.finish_test("passed" if worked(timeline) else "failed", "; ".join(failed) or None)
         run_id = journal.run_id
     finally:
         journal.close()

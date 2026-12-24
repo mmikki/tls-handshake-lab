@@ -7,7 +7,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from keys import keys
 from messages import CONTENT, messages
-from records import APPLICATION_KEYS, HANDSHAKE_KEYS, ONLY_KEYS, holds, records
+from records import APPLICATION_KEYS, EARLY_KEYS, HANDSHAKE_KEYS, ONLY_KEYS, holds, records
 from report import INTERNAL, for_the_lab, sequence
 
 NUMBERS = {name: number for number, name in CONTENT.items()}
@@ -17,6 +17,7 @@ SETUPS = [
     MUTUAL,
     {"resume": "yes"},
     {"resume": "lost"},
+    {"resume": "yes", "early": "yes"},
     {"server_groups": "secp256r1"},
     {"psk": "same", "ciphers": "chacha20"},
 ]
@@ -50,7 +51,8 @@ def test_each_record_opens_with_the_key_and_number_told(tls, cipher, choices):
         sets = {(k["connection"], k["name"]): k["details"] for k in keys(timeline, program) if k["event"] == "tls.keys"}
         found = records(timeline, program)
         encrypted = [r for r in found if r["keys"]]
-        assert {r["keys"] for r in encrypted} == ({HANDSHAKE_KEYS, APPLICATION_KEYS} if tls == "1.3" else {ONLY_KEYS})
+        used = {HANDSHAKE_KEYS, APPLICATION_KEYS} | ({EARLY_KEYS} if "early" in choices else set())
+        assert {r["keys"] for r in encrypted} == (used if tls == "1.3" else {ONLY_KEYS})
         for r in encrypted:
             content, plain = decrypt(r, sets[r["connection"], r["keys"]], cipher, tls)
             assert (NUMBERS[r["details"]["content"]], r["details"]["content_length"]) == (content, len(plain))

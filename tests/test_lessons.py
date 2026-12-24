@@ -11,6 +11,7 @@ from scenario import PRESETS, checked
 VERSION = "TLS version"
 OUTCOME, ALERTS = "The outcome", "The alerts that ended it"
 TRIPS, CHECKED = "Round trips before the client's request", "Certificates the client checked"
+ORDERS = "Orders the server did"
 READABLE, SPOKEN = "What anyone on the path can read", "Application protocol"
 WORKED = {OUTCOME: "the client got its answer", ALERTS: "none", TRIPS: "1", CHECKED: "3", SPOKEN: "hello/2"}
 UNREAD = "; bad_record_mac, from the server"  # the server can't read a TLS 1.3 client's alert
@@ -104,6 +105,22 @@ LESSONS = {
     ),
     "Connect again, for less": (WORKED | {CHECKED: "0"}, lambda t: len(answers(t)) == 2),
     "A ticket nobody can open": (WORKED, lambda t: len(answers(t)) == 2 and find(t, "lab.ticket_key", "server")),
+    "A request sent at once": (
+        WORKED | {CHECKED: "0", TRIPS: "0", ORDERS: "1"},
+        lambda t: find(t, "tls.early_data", "client")[0]["result"] == "taken",
+    ),
+    "Too early for this server": (
+        WORKED | {CHECKED: "0", TRIPS: "0", ORDERS: "1"},
+        lambda t: [e.get("early") for e in find(t, "app.request", "client")] == [None, "yes", None],
+    ),
+    "One order, done twice": (
+        WORKED | {CHECKED: "0", TRIPS: "0", ORDERS: "2, and 1 of them was a copy that an attacker sent"},
+        lambda t: [e["text"] for e in find(t, "app.request", "server")] == ["hello?", "order!", "order!"],
+    ),
+    "Each ticket only once": (
+        WORKED | {CHECKED: "0", TRIPS: "0", ORDERS: "1"},
+        lambda t: [e["result"] for e in find(t, "tls.ticket", "server")] == ["first use", "used before"],
+    ),
     "The server remembers": (
         WORKED | {CHECKED: "0"},
         lambda t: len(answers(t)) == 2 and find(t, "tls.session", "server")[-1]["result"] == "known",

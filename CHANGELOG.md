@@ -6,6 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **Early data (0-RTT), and someone who sends a copy of it:** four lessons, and a
+  choice for setups of your own. A TLS 1.3 client sends its request before the
+  handshake is over, the server takes it or not, and an attacker on the path,
+  with a lane of their own in the diagram, sends the same bytes again. A server
+  that takes each ticket only once does the request once.
+- The events have new names and a new `program`, `attacker`, for this. Their
+  format is still version 1.
+
 ## [0.1.0] - 2026-12-24
 
 The first release: run real TLS handshakes, and read what each step does.

@@ -35,6 +35,13 @@ void lab_expect(const char *name);
  * that lab_observe_conf reports. */
 int lab_handshake(mbedtls_ssl_context *ssl);
 
+/* Early data (TLS 1.3): what lab_handshake does with it from now on. A client
+ * sends `text` right after its hello, if the session that it goes on from
+ * allows it; NULL is for none. A server gives what comes to `take`, before the
+ * handshake is over. */
+void lab_early_send(const char *text);
+void lab_early_take(void (*take)(const char *text));
+
 /* "1.2" or "1.3": the only version this side takes. */
 int lab_set_version(mbedtls_ssl_config *conf, const char *version);
 

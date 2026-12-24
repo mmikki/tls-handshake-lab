@@ -33,6 +33,9 @@ SECTIONS = {
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
     (8446, "5.1"): "Record Layer", (8446, "5.3"): "Per-Record Nonce", (8446, "5.4"): "Record Padding",
+    (8446, "2.3"): "0-RTT Data", (8446, "4.2.10"): "Early Data Indication", (8446, "4.5"): "End of Early Data",
+    (8446, "8"): "0-RTT and Anti-Replay", (8446, "8.1"): "Single-Use Tickets", (8446, "8.3"): "Freshness Checks",
+    (8446, "E.5"): "Replay Attacks on 0-RTT",
     (5246, "6.2.1"): "Fragmentation", (5246, "6.2.3"): "Record Payload Protection",
 }  # fmt: skip
 
@@ -137,6 +140,12 @@ def client_hello(f: dict, tls13: bool) -> dict:
             "connections knows that they are the same client's."
         )
         rfc += [(5246, "7.3")]
+    if "early_data" in f:
+        text += (
+            "\n\nWith early_data it says that its request comes right after this message, before the server has answered. "
+            "It can only do so because it has the ticket: there is no other secret yet to encrypt with."
+        )
+        rfc += [(8446, "2.3"), (8446, "4.2.10")]
     text += "\n\nThis message isn't encrypted, so anyone on the path can read what it asks for."
     return about(text, *rfc, (6066, "3"), (7301, "3.2"))
 
@@ -193,6 +202,9 @@ def new_session_ticket(f: dict, tls13: bool) -> dict:
     )
     if tls13:
         text += "It is encrypted, so nobody else sees it until the client uses it."
+        if "early_data" in f:
+            text += f"\n\nIt also allows early data: {f['early_data']}. So next time, the client can send its request at once."
+            return about(text, (8446, "4.6.1"), (8446, "2.2"), (8446, "2.3"))
         return about(text, (8446, "4.6.1"), (8446, "2.2"))
     text += "In TLS 1.2 it is sent in the clear. Nobody else can open it or use it, but they can recognise it later."
     return about(text, (5077, "3.3"), (5077, "5.8"))
@@ -324,6 +336,7 @@ def client_certificate(f: dict, tls13: bool) -> dict:
 ALERTS = {
     "close_notify": "A side says it won't send more. Without it, the other couldn't tell a finished answer from one "
     "that an attacker cut short.",
+    "unexpected_message": "The {sender} got something that has no place here, and refuses to go on.",
     "unrecognized_name": "The server holds no certificate for the name in the client's SNI, and refuses to go on.",
     "no_application_protocol": "The client and the server speak no application protocol in common, so ALPN fails and "
     "the handshake with it.",
@@ -361,6 +374,13 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
     text = ALERTS.get(name, f"One side tells the other of a problem: {name}.").replace("{sender}", sender)
     if f.get("cause"):
         text += f"\n\nWhat caused it here: {f['cause']}."
+        if name == "unexpected_message" and "early data" in f["cause"]:
+            text += (
+                " A server that takes no early data must throw it away unread, and go on with the handshake. Mbed TLS 4.1.2 does "
+                "so only if it took the ticket. If not, it counts the data against the 0 bytes that no ticket allows, and "
+                "finds that too much came. So an honest client, whose ticket the server can no longer open, is turned away too. It must try again without early data."
+            )
+            f = {**f, "early_skip": True}
     elif "from" in f and f.get("alert_level") == "fatal":
         text += f"\n\nThis name is all that the alert says. What caused it, only the {sender} knows."
     if f.get("read_by_server") is False:
@@ -376,7 +396,10 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
             "Mbed TLS 4.1.2 still uses the handshake keys here. The client has moved on to the application keys, so to it "
             "the alert is a damaged record."
         )
-        return about(text, (8446, "6.2"), (8446, "A.2"), (8446, "4.4.2.4"))
+        more = (8446, "4.2.10") if f.get("early_skip") else (8446, "4.4.2.4")
+        return about(text, (8446, "6.2"), (8446, "A.2"), more)
+    if f.get("early_skip"):
+        return about(text, (8446, "6.2"), (8446, "4.2.10"))
     if name == "protocol_version":
         return about(text, (5246, "7.2.2"), (8446, "D.2"))
     if name == "handshake_failure" and f.get("no_version"):
@@ -408,6 +431,8 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
 
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
     """`f` holds the message's fields."""
+    if sender == "attacker" and (told := from_the_attacker(name, tls13)):
+        return told
     if name.startswith("Alert "):
         return alert(name.removeprefix("Alert "), sender, f, tls13)
     if name == "ClientHello":
@@ -438,7 +463,24 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
             text += (
                 f"\n\nHere it answers ALPN: they will speak {f['alpn']}. In TLS 1.2, anyone on the path could see it."
             )
-        return about(text, (8446, "4.3.1"), (7301, "3.2"))
+        if "early_data" in f:
+            text += (
+                "\n\nIt has early_data in it too: the server takes the request that came with the client's hello, and the client "
+                "needn't send it again."
+            )
+        elif f.get("early_offered"):
+            text += (
+                "\n\nIt has no early_data in it, though the client's hello had. So the server doesn't take the request that came "
+                "with the hello. The client reads that here, and must send the request again after the handshake."
+            )
+        rfc = [(8446, "4.2.10")] if "early_data" in f or f.get("early_offered") else []
+        return about(text, (8446, "4.3.1"), (7301, "3.2"), *rfc)
+    if name == "EndOfEarlyData":
+        return about(
+            "The client says that no more early data comes. What follows is encrypted with the handshake's keys. It is a "
+            "message of the handshake, so the client's Finished covers it too.",
+            (8446, "4.5"),
+        )  # fmt: skip
     if name == "CertificateVerify":
         return about(
             f"The {sender} signs the handshake so far with its certificate's private key. That proves it holds the key, and "
@@ -488,12 +530,61 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
         if tls13 and sender == "client":
             text += "\n\nWith this, the client has nothing more to wait for, and can send its request at once."
         return about(text, (8446, "4.4.4") if tls13 else (5246, "7.4.9"))
+    if name == "ApplicationData" and f.get("early"):
+        return early_data(sender, f)
     if name == "ApplicationData":
         what = "request" if sender == "client" else "answer"
         return about(
             f"The {what} itself, in the protocol ALPN chose, or hello/1 without ALPN. An observer sees only that something of this size was sent.",
             *([(8446, "5.2")] if tls13 else []),
         )  # fmt: skip
+    return None
+
+
+def early_data(sender: str, f: dict) -> dict:
+    """The request sent before the handshake is over."""
+    if sender == "attacker":
+        text = (
+            "The attacker sends the client's encrypted request again, byte for byte. They can't read it. But they needn't: it "
+            "was good once, and the server can't tell by looking at it that it is a copy."
+        )
+    else:
+        text = (
+            "The request itself, sent before the server has said anything. That spares a whole round trip. It is encrypted "
+            "with a key made from the ticket's secret alone, as there has been no key exchange yet. So it lacks two "
+            "things that data after the handshake has.\n\nOne is forward secrecy: whoever steals the key that seals the server's "
+            "tickets can read it later. The other is a sign that it is fresh: nothing from the server went into it, so "
+            "someone on the path can send a copy, and the copy is just as good."
+        )
+    if f["early"] == "skipped":
+        text += "\n\nThe server doesn't take it. It throws the record away without opening it, and goes on with the handshake."
+    if f["early"] == "too much":
+        text += (
+            "\n\nThe server should throw this record away unread, as it didn't take the ticket. But Mbed TLS 4.1.2 counts it "
+            "against what the ticket allows, and without a ticket that is 0 bytes. So it finds that too much came, and ends "
+            "the connection."
+        )
+    return about(text, (8446, "2.3"), (8446, "4.2.10"), (8446, "8"), (8446, "E.5"))
+
+
+def from_the_attacker(name: str, tls13: bool) -> dict | None:
+    if name == "ClientHello" and not tls13:
+        return about(
+            "The client's hello, sent again by someone who saw it on the path. The ticket in it is the client's. But "
+            "that is all they have: to go on, they would need the first connection's master secret. In TLS 1.2 no "
+            "request comes before that, so a copy does no harm.", (5077, "3.1"),
+        )  # fmt: skip
+    if name == "ClientHello":
+        return about(
+            "The client's hello, sent again by someone who saw it on the path. They changed nothing in it, as its binder "
+            "covers it, and they couldn't make a new one without the ticket's secret. The ticket in it is the client's.",
+            (8446, "4.2.11.2"), (8446, "8"),
+        )  # fmt: skip
+    if name == "ChangeCipherSpec":
+        return about(
+            "It came after the client's hello, so the attacker sends it too. It means nothing in TLS 1.3.",
+            (8446, "D.4"),
+        )
     return None
 
 
@@ -702,6 +793,8 @@ def certificate_checked(e: dict) -> dict:
 # and which. The others are in WORK. A state may find that there is none.
 STATES = {
     "CLIENT_HELLO": ("client", "ClientHello"),
+    "END_OF_EARLY_DATA": ("client", "EndOfEarlyData"),
+    "CLIENT_CCS_AFTER_CLIENT_HELLO": ("client", "ChangeCipherSpec"),
     "HELLO_RETRY_REQUEST": ("server", "HelloRetryRequest"),
     "SERVER_HELLO": ("server", "ServerHello"),
     "ENCRYPTED_EXTENSIONS": ("server", "EncryptedExtensions"),
@@ -766,6 +859,59 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
     kind = e["event"]
     if kind == "tls.state":
         return state(e, tls13)
+    if kind == "lab.reconnect" and e.get("attacked"):
+        return about("The server waits for one more connection. It doesn't know who will come.")
+    if kind == "wire.copied":
+        return about(
+            f"Someone on the path saw what the client sent on its second connection, {counted(e['records'])}, before the server "
+            "had answered. Now they open a connection of their own and send the same bytes. They have no key, "
+            "no ticket's secret and no certificate: in the lab, they get nothing but those bytes.\n\nIt needn't be a break-in: "
+            "whoever runs a network that the client uses can do this.", *([(8446, "8"), (8446, "E.5")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "lab.no_early_data":
+        return about(
+            "The server no longer takes early data, though it did when it gave its ticket. It happens when its settings "
+            "are changed, or when another server behind the same name gets the connection. A server is always free to refuse it.",
+            *([(8446, "4.2.10")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "tls.ticket":
+        text = (
+            "This server notes each ticket that it opens, and takes none a second time. It hasn't seen this one before."
+            if e["result"] == "first use"
+            else "The server has opened this ticket before, so it doesn't take it. It treats the client as a new one, and asks for a "
+            "whole handshake." + (" Early data goes with the ticket, so it isn't read." if tls13 else "")
+        )
+        return about(
+            text + "\n\nThis is the program's own work: Mbed TLS has no defence against copies. A server must remember the tickets "
+            "for as long as they could be used, and several servers behind one name must share that memory, or a copy "
+            "sent to another one works.", *([(8446, "8.1"), (8446, "8")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "tls.early_data" and e["result"] == "taken":
+        return about(
+            "The server has said that it took the early data, so the client doesn't send its request again.",
+            (8446, "4.2.10"),
+        )
+    if kind == "tls.early_data":
+        return about(
+            "The server didn't take the early data, so the client sends the request again, now with the handshake's protection. "
+            "It must know that this can happen, and keep the request until then.\n\nIt must be careful too. A client that sends again "
+            "whatever wasn't answered can be made to have it done twice.", (8446, "4.2.10"), (8446, "E.5"),
+        )  # fmt: skip
+    if kind == "app.order" and e["orders"] != "1":
+        return about(
+            f"The server does the order again: that is {e['orders']} now, and the client asked for one. Nothing was broken into. "
+            "The attacker couldn't read the request, and doesn't get the answer. The server just can't tell a "
+            "copy of early data from the first.\n\nA request in early data must be one that does no harm if it is done "
+            "twice, such as reading a page. An order isn't. TLS leaves that to the program, and so does Mbed TLS. If a "
+            "server takes orders so, it must see for itself that it does each only once.\n\nMbed TLS does look at the ticket's age: a copy sent "
+            "more than about 6 seconds late isn't taken. That makes the time for this short, but doesn't close it.",
+            (8446, "8"), (8446, "8.3"), (8446, "E.5"),
+        )  # fmt: skip
+    if kind == "app.order":
+        return about(
+            "The server does what the client asks. An order, unlike a greeting, makes a difference if it is done twice, so the "
+            "server counts them."
+        )
     if kind == "lab.reconnect":
         text = "The first connection is closed. The client opens another one"
         if e.get("with") == "nothing":
@@ -918,6 +1064,16 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             )
             return about(text, (8446, "2.2"), (8446, "4.6.1"))
         return about(text)
+    if kind == "app.request" and e.get("early"):
+        return about(
+            "The client has sent its request already. It hasn't heard from the server yet, so it doesn't know whether the server takes it."
+            if e["program"] == "client"
+            else "The server has read the request before the handshake is over. It can act on it now, and this one does. But it doesn't "
+            "know yet whether the client is there: only the client's Finished, which is still to come, shows that.",
+            (8446, "2.3"),
+        )  # fmt: skip
+    if kind == "app.request" and e["program"] == "client":
+        return about("The client has sent its request, after the handshake.")
     if kind == "app.request":
         return about(
             "The server has decrypted the request, and answers it in the protocol ALPN chose, or hello/1 without ALPN."
@@ -930,6 +1086,17 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "something that never came. TLS has no time limit of its own over TCP: a program must set one, or whoever "
             "connects and says nothing keeps it waiting."
         )
+    if kind == "lab.failed" and e.get("attacked") and not tls13:
+        return about(
+            "The handshake doesn't end, and it can't: whoever this is has only the client's old message, and not the master "
+            "secret that the next ones need. The server did nothing for them."
+        )
+    if kind == "lab.failed" and e.get("attacked"):
+        return about(
+            "The handshake doesn't end, and it can't: whoever this is has only the client's old messages. To go on, they would need "
+            "keys made from the ticket's secret, or the private key that goes with the client's key share.\n\nBut for early data, "
+            "this comes too late: the server read it before it could know.", (8446, "4.4.4"), (8446, "8"),
+        )  # fmt: skip
     if kind == "lab.failed" and e["code"] == "-0x7280":
         return about(
             "The other side closed the connection without an alert, so this side can't tell why. An attacker who cuts the "
@@ -951,6 +1118,16 @@ def record(e: dict, tls13: bool) -> dict:
     sent = e["way"] == "sent"
     does = f"The {e['program']} {'sends' if sent else 'reads'} a record"
     layer = (8446, "5.1") if tls13 else (5246, "6.2.1")
+    if e.get("skipped"):
+        return about(
+            f"{does} of early data, and throws it away. It has no key to open it, as it didn't take the client's ticket or the early "
+            "data. So it leaves out what it can't open, until something comes that it can.", (8446, "4.2.10"),
+        )  # fmt: skip
+    if not e["keys"] and not e["holds"]:  # the attacker's
+        return about(
+            f"{does} that is encrypted, with {e['length']} bytes in it. The attacker has no key to open it. They see what anyone on the "
+            "path does: that something was sent, how long it is, and when.", layer,
+        )  # fmt: skip
     if not e["keys"]:
         return about(
             f"{does} with {e['holds']} in it, in the clear: anyone on the path can read it.\n\nA record is "
@@ -992,6 +1169,10 @@ def record(e: dict, tls13: bool) -> dict:
     return about(text, *protection)
 
 
+def counted(records: str) -> str:
+    return "1 record" if records == "1" else f"{records} records"
+
+
 def ordinal(number: int) -> str:
     return {1: "first", 2: "second", 3: "third"}.get(number, f"{number}th")
 
@@ -1001,6 +1182,14 @@ def derived(e: dict, tls13: bool, resumed: bool, by_key: bool) -> dict:
     whether this connection goes on from an earlier one, and `by_key` whether
     the two have a pre-shared key."""
     name = e["name"]
+    if name == "early data keys":
+        return about(
+            f"The {e['program']} now has the key for early data. It comes from the early secret, with the label c e traffic and a hash "
+            "of the client's hello, and the early secret comes from the ticket's secret alone. Only the client sends early "
+            "data, so there is no key for the server.\n\nNothing here is from the server's side of this connection. So the same "
+            "hello always gives the same key, and that is why a copy of the hello and the data works." + NEVER,
+            (8446, "7.1"), (8446, "2.3"),
+        )  # fmt: skip
     if name == "handshake keys":
         return about(
             f"The {e['program']} now has the keys for the rest of the handshake: one for what the client sends, and one for "

@@ -25,7 +25,7 @@ certificate's chain was refused.
 | TLS-5 decisions | What was chosen: version, cipher suite, group and signature algorithm in the debug output, SNI in our callback, ALPN from the API. What it was chosen from: the ClientHello, and the lists in Mbed TLS's settings (`tls.settings`) | The reason a candidate was passed over is given for some choices only. The lab tells the rule instead |
 | TLS-6 certificate checks | The chain, and each certificate's result with its flags | **Which check failed, when the flag is "not trusted"** (below) |
 | TLS-7 alerts | Each alert sent and received, with level and number, and the error that led to it | The link from the check to the alert, which is only in the order of the events. The lab finds it, by Mbed TLS's rules for which alert to send (`lab/causes.py`) |
-| TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The four traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
+| TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
 | TLS-9 records | Each record's type, length and bytes, and when each side switches keys | The record's number under its keys isn't printed. The lab counts it (`lab/records.py`) |
 
 `lab/messages.py` rebuilds the messages from the debug output, and
@@ -180,6 +180,20 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
 - **In TLS 1.2, a resumed session uses the first one's master secret again,**
   and its ticket is sent in the clear. TLS 1.3 does a fresh key exchange, and
   encrypts the ticket.
+- **Nothing stops a copy of early data.** Mbed TLS says so itself, where
+  `ssl.h` describes `MBEDTLS_SSL_EARLY_DATA`. It does check the ticket's age,
+  so a copy that comes more than 6 seconds late isn't taken. Within that time,
+  the server acts on it again. To take each ticket only once, the lab's server
+  remembers the tickets itself (`open_once` in `src/server.c`). Early data is
+  off in Mbed TLS's own configuration, and the lab's build turns it on.
+- **A client that sends early data with a ticket that the server can't open is
+  turned away.** The server should skip the data, up to its configured
+  limit, and do the whole handshake (RFC 8446, 4.2.10). Mbed TLS counts the
+  data against the limit in the ticket's session instead, and without a ticket
+  that is 0. So it answers `unexpected_message`. It happens to every such
+  client after the server's ticket key has changed. If the server takes the
+  ticket and refuses only the early data, it skips it as it should. The code is
+  the same in 4.3.0 and on the development branch (2026-12-24).
 
 These are in Mbed TLS 4.1.2, found from 2026-12-22 on. The tests expect them,
 so an update that fixes one will show. As of 2026-12-24, others have reported
@@ -192,6 +206,7 @@ some of them to Mbed TLS:
 | No alert when no group is in common, in TLS 1.3 | [#10892](https://github.com/Mbed-TLS/mbedtls/issues/10892) |
 | The check of a certificate's curve that never applies | [#11123](https://github.com/Mbed-TLS/mbedtls/issues/11123), fix proposed in [#11124](https://github.com/Mbed-TLS/mbedtls/pull/11124) |
 | `missing_extension` for a key that the server doesn't know | [#10891](https://github.com/Mbed-TLS/mbedtls/issues/10891) |
+| Early data with a ticket that can't be opened | [#11039](https://github.com/Mbed-TLS/mbedtls/issues/11039), fix proposed in [#11040](https://github.com/Mbed-TLS/mbedtls/pull/11040) |
 
 That a TLS 1.3 ticket leaves out the client's certificate is in Mbed TLS's own
 notes (`docs/architecture/authentication-and-resumption.md`). No report was
@@ -205,5 +220,4 @@ for a missing client certificate and for no group in common.
 2. **The debug texts are tied to the pinned release.** The tests are there to
    fail when a new release changes the ones that are read, and
    [the guide](moving-mbedtls.md) says how to move.
-3. **Not looked at yet:** early data, and a pre-shared key without a fresh
-   key exchange.
+3. **Not looked at yet:** a pre-shared key without a fresh key exchange.

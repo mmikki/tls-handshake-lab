@@ -34,6 +34,9 @@ SECRETS = {
 }
 # Mbed TLS's name for a part of a side's keys: which keys, and which part.
 PARTS = {
+    "Client early traffic secret": ("early data keys", "client_secret"),
+    "client early write_key": ("early data keys", "client_key"),
+    "client early write_iv": ("early data keys", "client_iv"),
     "Client handshake traffic secret": ("handshake keys", "client_secret"),
     "Server handshake traffic secret": ("handshake keys", "server_secret"),
     "client_handshake write_key": ("handshake keys", "client_key"),
@@ -49,6 +52,7 @@ PARTS = {
 }
 ORDER = [f"{side}_{part}" for side in ("client", "server") for part in ("secret", "key", "iv")]
 LABELS = {
+    "early data keys": {"made_from": "early secret", "labels": "c e traffic", "covers": "ClientHello"},
     "handshake keys": {"made_from": "handshake secret", "labels": "c hs traffic, s hs traffic", "covers": HELLOS},
     "application keys": {"made_from": "master secret", "labels": "c ap traffic, s ap traffic", "covers": SERVER_DONE},
 }
@@ -110,8 +114,11 @@ def keys(timeline: list[dict], program: str) -> list[dict]:
             elif dump in PARTS:
                 name, part = PARTS[dump]
                 parts[name][part] = data.hex()
-                if len(parts[name]) == len(ORDER):
-                    add(t, "tls.keys", name, **LABELS[name], details={part: parts[name][part] for part in ORDER})
+                if len(parts[name]) == sum(
+                    keys == name for keys, _ in PARTS.values()
+                ):  # only a client sends early data
+                    details = {part: parts[name][part] for part in ORDER if part in parts[name]}
+                    add(t, "tls.keys", name, **LABELS[name], details=details)
             elif dump == "key block":
                 block = data
             elif not dump and block and (sizes := _SIZES.match(data)):

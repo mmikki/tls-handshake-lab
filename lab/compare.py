@@ -8,22 +8,47 @@ import json
 from pathlib import Path
 
 from causes import causes
-from messages import messages
+from messages import ATTACK, messages
 from scenario import CHOICES, load
 
 FORMAT = 1  # of the events, as docs/events.md says; src/lab.h has it too
 NOT_REACHED = "it didn't get that far"
 
 
+def worked(timeline: list[dict]) -> bool:
+    """Whether the client and the server finished what they set out to do."""
+    return {"client", "server"} <= {e["program"] for e in timeline if e["event"] == "lab.done"}
+
+
+def before_the_attack(timeline: list[dict]) -> list[dict]:
+    """The run without what the server does with an attacker, who can't finish a handshake."""
+    turns = [i for i, e in enumerate(timeline) if (e["program"], e["event"]) == ("server", "lab.reconnect")]
+    if len(turns) < ATTACK - 1:
+        return timeline
+    return [e for i, e in enumerate(timeline) if i < turns[-1] or e["program"] == "client"]
+
+
 def failures(timeline: list[dict]) -> list[str]:
     """Why each program that failed did, as far as it is known."""
+    timeline = before_the_attack(timeline)
     why = {"lab.failed": lambda e: e["error"], "lab.timeout": lambda e: f"stopped after {e['seconds']} seconds"}
     return [f"{e['program']}: {why[e['event']](e)}" for e in timeline if e["event"] in why]
 
 
+def orders(timeline: list[dict]) -> str:
+    """How often the server did what the client asked for once."""
+    done = [e["program"] for e in timeline if e["event"] == "app.order"]
+    if not done:
+        return "none"
+    copied = len(done) - len([e for e in before_the_attack(timeline) if e["event"] == "app.order"])
+    return f"{len(done)}" + (f", and {copied} of them was a copy that an attacker sent" if copied else "")
+
+
 def facts(timeline: list[dict]) -> dict[str, str]:
     """What came of a run, by what the page calls it. Of a run that connects
-    twice, what is counted is the second connection."""
+    twice, what is counted is the second connection, and what an attacker does
+    after it only where it says so."""
+    whole, timeline = timeline, before_the_attack(timeline)
     said = {program: messages(timeline, program) for program in ("client", "server")}
     last = max((m["connection"] for told in said.values() for m in told), default=1)
     client = [m for m in said["client"] if m["connection"] == last]
@@ -45,6 +70,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
     return {
         "The outcome": "the client got its answer" if answered else "it failed: "
         + "; ".join(failures(timeline)),
+        "Orders the server did": orders(whole),
         "The alerts that ended it": "; ".join(
             f"{m['message'].removeprefix('Alert ')}, from the {m['program']}" for m in sorted(fatal, key=lambda m: m["t"])
         )

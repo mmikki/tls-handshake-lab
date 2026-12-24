@@ -44,6 +44,11 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
         found["groups"] = (
             f"No group in common: the client offers {listed(client_groups)}, and the server takes {listed(server_groups)}."
         )
+    if setup["early"] and setup["resume"] == "lost" and tls == "1.3":
+        found["early"] = (
+            "The client sends early data with a ticket that the server can't open. The server should skip the data and do the "
+            "whole handshake, but Mbed TLS 4.1.2 ends the connection."
+        )
     if setup["psk"]:
         return found  # nobody shows a certificate
     # In TLS 1.3 the groups are for the key exchange only.

@@ -1,6 +1,6 @@
 /* The lab's server: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK UNNAMED NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK UNNAMED EARLY NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
@@ -12,7 +12,11 @@
  * USAGE is mind or ignore: whether the server minds that a certificate of its
  * own isn't for servers. PSK is the file of a key that it shares with a client,
  * to use instead of certificates, or "-". UNNAMED is take or refuse: what the
- * server does with a client that names no protocol (ALPN). */
+ * server does with a client that names no protocol (ALPN).
+ * EARLY is whether the server takes a request as early data (TLS 1.3): no; take;
+ * refuse, where it no longer does on the second connection; replay, where a third
+ * connection comes, from someone who sends the client's first messages again; or
+ * replay-once, the same, but the server takes each ticket only once. */
 #include "lab.h"
 
 #include <signal.h>
@@ -119,6 +123,66 @@ static int new_ticket_key(mbedtls_ssl_ticket_context *tickets)
     return mbedtls_ssl_ticket_setup(tickets, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256, 3600);
 }
 
+/* The tickets that were used, by their hashes, and on which connection. */
+#define MAX_USED 8
+static struct {
+    unsigned char hash[32];
+    int connection;
+} used[MAX_USED];
+static size_t n_used;
+static int connection; /* the number of this one, from 1 */
+
+/* Opens a ticket, if it wasn't used before. Mbed TLS leaves this to the
+ * program: a ticket says nothing itself of how often it was used. After a
+ * HelloRetryRequest the same connection shows its ticket again. */
+static int open_once(void *ctx, mbedtls_ssl_session *session, unsigned char *ticket, size_t len)
+{
+    unsigned char hash[32];
+    size_t hash_len;
+    if (psa_hash_compute(PSA_ALG_SHA_256, ticket, len, hash, sizeof hash, &hash_len) != PSA_SUCCESS) {
+        return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    }
+    int ret = mbedtls_ssl_ticket_parse(ctx, session, ticket, len); /* it writes over the ticket */
+    if (ret != 0) {
+        return ret;
+    }
+    for (size_t i = 0; i < n_used; i++) {
+        if (memcmp(used[i].hash, hash, sizeof hash) == 0) {
+            if (used[i].connection == connection) {
+                return 0;
+            }
+            lab_event("tls.ticket", "result", "used before", NULL);
+            return MBEDTLS_ERR_SSL_SESSION_TICKET_EXPIRED;
+        }
+    }
+    if (n_used == MAX_USED) {
+        return MBEDTLS_ERR_SSL_SESSION_TICKET_EXPIRED; /* it can't remember this one, so it doesn't take it */
+    }
+    memcpy(used[n_used].hash, hash, sizeof hash);
+    used[n_used++].connection = connection;
+    lab_event("tls.ticket", "result", "first use", NULL);
+    return 0;
+}
+
+static int orders;       /* how many it has done */
+static int early_answer; /* whether this connection's request came as early data */
+
+/* Does what the client asks. For an order, that is to count it. */
+static void act_on(const char *request)
+{
+    if (strcmp(request, "order!") == 0) {
+        char count[12];
+        snprintf(count, sizeof count, "%d", ++orders);
+        lab_event("app.order", "orders", count, NULL);
+    }
+}
+
+static void on_early(const char *request)
+{
+    early_answer = 1;
+    act_on(request);
+}
+
 /* The sessions that the server remembers, by their IDs. TLS 1.3 has none. */
 static mbedtls_ssl_cache_context sessions;
 static int remembered; /* whether it has had any */
@@ -149,6 +213,12 @@ static int on_session_made(void *ctx, const unsigned char *id, size_t len, const
     return ret;
 }
 
+static int protocol_is(const mbedtls_ssl_context *ssl, const char *name)
+{
+    const char *protocol = mbedtls_ssl_get_alpn_protocol(ssl);
+    return protocol != NULL && strcmp(protocol, name) == 0;
+}
+
 /* One connection: takes it, shakes hands and answers. */
 static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *conf)
 {
@@ -158,6 +228,8 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
     mbedtls_ssl_init(&ssl);
     chosen = hosts[0].name;
     client_identity = NULL;
+    connection++;
+    early_answer = 0;
     int ret;
     if ((ret = mbedtls_ssl_setup(&ssl, conf)) != 0) {
         return lab_fail("setup", ret);
@@ -173,13 +245,16 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
         return 1;
     }
 
-    unsigned char request[256];
-    ret = mbedtls_ssl_read(&ssl, request, sizeof request - 1);
-    if (ret <= 0) {
-        return lab_fail("read", ret);
+    if (!early_answer) {
+        unsigned char request[256];
+        ret = mbedtls_ssl_read(&ssl, request, sizeof request - 1);
+        if (ret <= 0) {
+            return lab_fail("read", ret);
+        }
+        request[ret] = '\0';
+        lab_event("app.request", "text", (const char *)request, NULL);
+        act_on((const char *)request);
     }
-    request[ret] = '\0';
-    lab_event("app.request", "text", (const char *)request, NULL);
     /* Who the client is: only what a checked certificate or its key says. */
     char client[128] = "";
     if (client_identity != NULL) {
@@ -189,13 +264,16 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
     if (peer != NULL && mbedtls_ssl_get_verify_result(&ssl) == 0) {
         mbedtls_x509_dn_gets(client, sizeof client, &peer->subject);
     }
-    char answer[512];
-    const char *protocol = mbedtls_ssl_get_alpn_protocol(&ssl);
-    if (protocol != NULL && strcmp(protocol, "hello/2") == 0) {
-        snprintf(answer, sizeof answer, "{\"hello\":\"world\",\"host\":\"%s\"%s%s%s}", chosen,
-                 client[0] ? ",\"client\":\"" : "", client, client[0] ? "\"" : "");
+    char answer[512], count[32] = "";
+    int json = protocol_is(&ssl, "hello/2");
+    if (orders > 0) {
+        snprintf(count, sizeof count, json ? ",\"orders\":%d" : ", orders so far: %d", orders);
+    }
+    if (json) {
+        snprintf(answer, sizeof answer, "{\"hello\":\"world\",\"host\":\"%s\"%s%s%s%s}", chosen,
+                 client[0] ? ",\"client\":\"" : "", client, client[0] ? "\"" : "", count);
     } else {
-        snprintf(answer, sizeof answer, "hello %s from %s", client[0] ? client : "world", chosen);
+        snprintf(answer, sizeof answer, "hello %s from %s%s", client[0] ? client : "world", chosen, count);
     }
     ret = mbedtls_ssl_write(&ssl, (const unsigned char *)answer, strlen(answer));
     if (ret < 0) {
@@ -210,8 +288,8 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
 
 int main(int argc, char **argv)
 {
-    if (argc < 15 || (argc - 12) % 3 != 0 || (argc - 12) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK UNNAMED NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 16 || (argc - 13) % 3 != 0 || (argc - 13) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK UNNAMED EARLY NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -231,7 +309,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 12; i < argc; i += 3) {
+    for (int i = 13; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -283,7 +361,14 @@ int main(int argc, char **argv)
         if ((ret = new_ticket_key(&tickets)) != 0) {
             return lab_fail("ticket key", ret);
         }
-        mbedtls_ssl_conf_session_tickets_cb(&conf, mbedtls_ssl_ticket_write, mbedtls_ssl_ticket_parse, &tickets);
+        mbedtls_ssl_conf_session_tickets_cb(&conf, mbedtls_ssl_ticket_write,
+                                            strcmp(argv[12], "replay-once") == 0 ? open_once : mbedtls_ssl_ticket_parse,
+                                            &tickets);
+    }
+    int early = strcmp(argv[12], "no") != 0, replayed = strncmp(argv[12], "replay", 6) == 0;
+    if (early) {
+        mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_ENABLED);
+        lab_early_take(on_early);
     }
 
     if ((ret = mbedtls_net_bind(&listener, NULL, argv[1], MBEDTLS_NET_PROTO_TCP)) != 0) {
@@ -306,8 +391,16 @@ int main(int argc, char **argv)
             mbedtls_ssl_cache_init(&sessions);
             lab_event("lab.forgot", NULL);
         }
+        if (strcmp(argv[12], "refuse") == 0) {
+            mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_DISABLED);
+            lab_event("lab.no_early_data", NULL);
+        }
         if ((ret = answer_one(&listener, &conf)) != 0) {
             return ret;
+        }
+        if (replayed) {
+            lab_event("lab.reconnect", NULL);
+            answer_one(&listener, &conf); /* it can't end well: that one has no keys */
         }
     }
     lab_event("lab.done", NULL);

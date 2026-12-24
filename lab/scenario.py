@@ -397,6 +397,18 @@ BOTH = {
             "id-lost": "the same, but the server has forgotten the session",
         },
     ),
+    "early": Choice(
+        "Early data (0-RTT)",
+        "With a ticket, a TLS 1.3 client can send its request at once, before the server has answered. That saves a round "
+        "trip, but someone on the path can send a copy of it later, and TLS doesn't stop them.",
+        {
+            "": "none: the request waits for the handshake",
+            "yes": "the second connection's request is sent at once, and the server takes it",
+            "refused": "it is sent at once, but the server doesn't take it so",
+            "replayed": "it is sent at once, and someone on the path sends it again",
+            "once": "the same, but the server takes each ticket only once",
+        },
+    ),
 }
 CHOICES = CLIENT | SERVER | CERTIFICATES | AUTHORITIES | DEVICE | BOTH
 DEFAULTS = {name: next(iter(choice.options)) for name, choice in CHOICES.items()}
@@ -446,6 +458,14 @@ PRESETS = [
      {"resume": "yes"}),
     ("A ticket nobody can open", "The server was started again and has a new key, so they do the whole handshake over.",
      {"resume": "lost"}),
+    ("A request sent at once", "Early data (0-RTT): the client has a ticket, so it doesn't wait for the server before it asks.",
+     {"resume": "yes", "early": "yes"}),
+    ("Too early for this server", "It doesn't take early data any more, so the client sends its request again after the handshake.",
+     {"resume": "yes", "early": "refused"}),
+    ("One order, done twice", "Someone on the path sends the client's first bytes again. They can't read them, and the server obeys.",
+     {"resume": "yes", "early": "replayed"}),
+    ("Each ticket only once", "The same copy, sent to a server that remembers which tickets were used. It does the order once.",
+     {"resume": "yes", "early": "once"}),
     ("The server remembers", "TLS 1.2 without a ticket: the client shows the session's ID, and the server looks it up.",
      {"tls": "1.2", "resume": "id"}),
     ("Who was that client again?", "Mutual TLS, and a ticket. After it, this server no longer knows the client.",
@@ -513,6 +533,8 @@ def checked(given: dict) -> dict[str, str]:
     if setup["psk"] and (setup["broken"] or setup["client_auth"]):
         what = "make a mistake in" if setup["broken"] else "ask the client for"
         raise ValueError(f"With a pre-shared key there is no certificate to {what}: choose one or the other.")
+    if setup["early"] and setup["resume"] != "yes" and (setup["early"], setup["resume"]) != ("yes", "lost"):
+        raise ValueError("Early data needs a ticket from the connection before: choose to connect again with one.")
     return setup
 
 
