@@ -6,7 +6,7 @@ import run as runner
 from choices import KEY_SENT, choices, settings
 from conftest import each_version, find, run
 from messages import messages
-from report import for_the_lab, sequence
+from report import CHOICES, for_the_lab, sequence
 from scenario import GROUPS
 
 MUTUAL = {"client_auth": "required", "client_cert": "good"}
@@ -135,21 +135,16 @@ def test_another_failure_isn_t_put_down_to_a_choice(setup):
 
 
 @each_version
-def test_only_real_choices_are_shown_from_the_start(tls):
+def test_every_choice_is_there_on_request_and_explained(tls):
+    """Also one with nothing left to choose, which says so."""
     steps = told(run(tls=tls)[0])
-    shown = [s["label"] for s in steps if s["group"] == ""]
-    hidden = [s["label"] for s in steps if s["group"] != ""]
-    if tls == "1.3":
-        assert shown == ["chooses the cipher suite", "chooses the group", "chooses the protocol"]
-        assert hidden == ["chooses the version", "chooses the signature"]
-    else:
-        assert sorted(shown) == [
-            "chooses the cipher suite",
-            "chooses the group",
-            "chooses the protocol",
-            "chooses the signature",
-        ]
-        assert hidden == ["chooses the version"]
+    assert sorted(s["label"] for s in steps) == [
+        "chooses the cipher suite", "chooses the group", "chooses the protocol", "chooses the signature",
+        "chooses the version",
+    ]  # fmt: skip
+    assert {s["group"] for s in steps} == {CHOICES}
+    alone = [s["label"] for s in steps if "nothing to choose" in " ".join(s["about"]["text"])]
+    assert sorted(alone) == (["chooses the signature"] if tls == "1.3" else []) + ["chooses the version"]
     assert all(s["about"]["text"] and s["about"]["links"] for s in steps)
 
 

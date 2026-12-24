@@ -21,7 +21,7 @@ hexadecimal.
 
 | Event | Fields | When |
 |---|---|---|
-| `tls.state` | `left`, `entered` | A step of the handshake moved Mbed TLS from one state to another. Both are numbers, those of `mbedtls_ssl_states` in Mbed TLS's `ssl.h` |
+| `tls.state` | `left`, `entered` | A step of the handshake moved Mbed TLS from one state to another. Both are the library's own names, such as `CLIENT_HELLO`: those of `mbedtls_ssl_states` in its `ssl.h`, without `MBEDTLS_SSL_` |
 | `tls.settings` | `versions`, `cipher_suites`, `groups`, `signature_algorithms`, `alpn` | What this side takes, each a list in its own order, from Mbed TLS's settings. All but `alpn` are lists of the numbers that TLS has for them. The suites are for every version, also one that this side doesn't take. Said once, at the start |
 | `tls.sni` | `asked`, `hosts`, `chosen` | The server read the name that the client asks for, and chose a host's certificate from those of `hosts`. `chosen` is empty if it has none. After a HelloRetryRequest it comes twice, and without SNI not at all |
 | `tls.psk` | `identity`, `result` | The server looked for the pre-shared key that the client says it has. `result` is `known` or `unknown`. After a HelloRetryRequest it comes twice, and with a ticket that the server takes not at all |

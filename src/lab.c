@@ -392,6 +392,17 @@ static void late_problems(const mbedtls_ssl_context *ssl)
     }
 }
 
+/* Mbed TLS's own name for a state. The library has this for its debug
+ * output, and declares it in a header that it doesn't install. */
+extern const char *mbedtls_ssl_states_str(mbedtls_ssl_states state);
+
+static const char *state_name(int state)
+{
+    const char *name = mbedtls_ssl_states_str((mbedtls_ssl_states)state);
+    const char *prefix = "MBEDTLS_SSL_";
+    return strncmp(name, prefix, strlen(prefix)) == 0 ? name + strlen(prefix) : name;
+}
+
 int lab_handshake(mbedtls_ssl_context *ssl)
 {
     while (!mbedtls_ssl_is_handshake_over(ssl)) {
@@ -413,9 +424,7 @@ int lab_handshake(mbedtls_ssl_context *ssl)
             }
         }
         if (after != before) {
-            begin("tls.state");
-            fprintf(stderr, ",\"left\":%d,\"entered\":%d", before, after);
-            end();
+            lab_event("tls.state", "left", state_name(before), "entered", state_name(after), NULL);
         }
         if (ret != 0 && ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
             late_problems(ssl);
