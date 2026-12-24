@@ -31,7 +31,7 @@ paths = ["lab/**"]
 paths = ["tests/**"]
 
 [areas.docs]
-paths = ["docs/**", "README.md", "LICENSE"]
+paths = ["docs/**", "README.md", "CHANGELOG.md", "LICENSE"]
 markers = ["docs"]
 
 # The gate log (release-process.md, section 15.1): each rule's pattern
