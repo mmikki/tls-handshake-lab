@@ -29,6 +29,8 @@ What the page looks like and says isn't promised.
 1. In a pull request, move the changelog's "Unreleased" entries under the new
    version and today's date. Say in its description which tag it is for.
 2. Try the lab from a fresh clone, by the README alone.
+   Run the tests there with `LAB_SHARE_RUNS=no scripts/check.sh tests`, so that
+   each has a run of its own.
 3. The owner's approval of that pull request is the go-ahead. Once it is merged
    and CI has passed on `main`:
 
