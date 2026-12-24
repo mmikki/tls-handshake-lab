@@ -1,7 +1,10 @@
 """Someone on the path, who saw what the client sent first and sends it to the
 server again (LES-8): a third program, in a container of its own.
 
-It reads the records from standard input, a line each, in hexadecimal. It has
+    attacker.py HOST PORT WAIT
+
+It waits for WAIT seconds first, and 0 is for not at all. It reads the
+records from standard input, a line each, in hexadecimal. It has
 nothing else: no key, no certificate and no TLS. So it can't read what it
 sends, nor what the server answers, and it can't go on with the handshake. As
 the lab's other programs, it tells what it does in a line of JSON for each
@@ -32,6 +35,9 @@ def received(server: socket.socket) -> bytes:
 def main() -> None:
     tell("lab.started", format=1)
     records = [bytes.fromhex(line) for line in sys.stdin.read().split()]
+    if wait := int(sys.argv[3]):
+        tell("wire.waits", seconds=wait)
+        time.sleep(wait)
     with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=10) as server:
         tell("wire.copied", records=str(len(records)))
         for record in records:

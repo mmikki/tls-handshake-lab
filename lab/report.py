@@ -16,7 +16,7 @@ from pathlib import Path
 
 import explain
 from causes import causes, unread
-from choices import choices
+from choices import ages, choices
 from compare import failures, worked
 from keys import keys
 from messages import ATTACK, ATTACKER, PEERS, POSING, SIDES, between, halves, messages, posing
@@ -131,6 +131,11 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "connects again", WITH[e["with"]], True
     if kind == "wire.copied":
         return "sends a copy", f"of what the client sent first: {explain.counted(e['records'])}", True
+    if kind == "wire.waits":
+        return "has a copy, and waits", f"for {e['seconds']} seconds", True
+    if kind == "tls.ticket_age":
+        off = f"{abs(e['off']) / 1000:.1f} seconds {'more' if e['off'] > 0 else 'less'}"
+        return "is the ticket's age right?", f"no: it is {off}", True
     if kind == "wire.recorded":
         return "has a recording", f"of the whole connection: {explain.counted(e['records'])}", True
     if kind == "lab.leaked":
@@ -292,6 +297,7 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
     }
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
     connection = dict.fromkeys(PEERS, 1) | {ATTACKER: attack}
+    read_early: set[tuple[str, int]] = set()  # who has sent or read early data, and on which connection
     # Whom the certificates are for: without a list of names, the subject says it.
     shown = [m["fields"].get("names") or m["fields"].get("subjects", "").partition(", ")[0]
              for m in told if m["message"] == "Certificate" and m["program"] == "client"]  # fmt: skip
@@ -302,6 +308,10 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
             e = {**e, "attacked": "posing" if posed else "copy"}
         if attacked:
             e = {**e, "attacked": attacked}
+        if e["event"] == "app.request" and e.get("early"):
+            read_early.add((e["program"], connection[e["program"]]))
+        if e["event"] == "lab.failed" and (e["program"], connection[e["program"]]) in read_early:
+            e = {**e, "read_early": True}
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] == "tls.sni" and by_key:
@@ -317,13 +327,16 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
         # The secrets are told with where they come from, by keys() below.
         if e["event"] not in ("mbedtls.debug", "tls.secret", "wire.record") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
-            fields = {k: v for k, v in e.items() if k not in ("t", "program", "attacked")}
+            fields = {k: v for k, v in e.items() if k not in ("t", "program", "attacked", "read_early")}
             now = connection[e["program"]]
             forgotten = (
                 "key" if by_key and now in resumed else "certificate" if now in resumed and now - 1 in asked else ""
             )
             about = explained(e["program"], explain.event, e, tls13, now in asked, forgotten)
             steps.append((e["t"], e["program"], {"level": level, **fields, "about": about}))
+    for e in ages(timeline):
+        fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
+        steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.ticket_age(e["off"])}))
     for e in choices(timeline):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.choice(e, tls13)}))

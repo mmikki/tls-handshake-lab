@@ -2,6 +2,7 @@
 change of the lab can't make a lesson untrue without a test failing."""
 
 import pytest
+from choices import ages
 from compare import facts
 from conftest import find, run
 from forecast import conflicts
@@ -121,6 +122,10 @@ LESSONS = {
     "Each ticket only once": (
         WORKED | {CHECKED: "0", TRIPS: "0", ORDERS: "1"},
         lambda t: [e["result"] for e in find(t, "tls.ticket", "server")] == ["first use", "used before"],
+    ),
+    "A copy that comes too late": (
+        WORKED | {CHECKED: "0", TRIPS: "0", ORDERS: "1"},
+        lambda t: find(t, "wire.waits", "attacker") and ages(t)[0]["off"] > 6000,
     ),
     "The server remembers": (
         WORKED | {CHECKED: "0"},

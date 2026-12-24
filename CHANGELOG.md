@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **A copy of early data that comes too late:** a lesson, and an option for setups
+  of your own. The attacker waits for seven seconds, and the ticket's age gives
+  the copy away. The run takes that much longer.
+- **Corrected:** where the server takes each ticket only once, the page said of
+  the attacker's failed handshake that the server had read the early data. It
+  hadn't.
+
 ## [0.3.0] - 2026-12-24
 
 What someone can do who has a client's pre-shared key now, and not only later:

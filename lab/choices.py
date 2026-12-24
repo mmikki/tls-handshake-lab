@@ -9,7 +9,10 @@ version of TLS. tests/test_choices.py holds the rules against real runs.
 
 from __future__ import annotations
 
+import re
+
 from fields import GROUPS, SIGNATURES, SUITES, VERSIONS, name
+from keys import connections
 from messages import messages
 
 VERSION, SUITE, GROUP, PROTOCOL, SIGNATURE = "version", "cipher suite", "group", "protocol", "signature"
@@ -77,6 +80,21 @@ def choices(timeline: list[dict]) -> list[dict]:
     for number in sorted({m["connection"] for m in told["client"]}) if takes["client"] else []:
         of_the_client(add, [m for m in told["client"] if m["connection"] == number], takes["client"])
     return sorted(found, key=lambda e: e["t"])
+
+
+LATE = re.compile(r"Ticket age outside tolerance window \( diff = (-?\d+)\)")
+
+
+def ages(timeline: list[dict]) -> list[dict]:
+    """A `tls.ticket_age` for each ticket that the server doesn't take because
+    its age, as the client tells it, is too far from the server's own count.
+    `off` is how many milliseconds more the server counts."""
+    return [
+        {"t": e["t"], "program": "server", "connection": number, "event": "tls.ticket_age", "off": int(late[1])}
+        for number, events in enumerate(connections(timeline, "server"), 1)
+        for e in events
+        if (late := LATE.match(e["text"]))
+    ]
 
 
 def first(told: list[dict], way: str, message: str) -> dict:

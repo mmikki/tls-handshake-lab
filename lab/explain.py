@@ -889,6 +889,20 @@ def state(e: dict, tls13: bool) -> dict:
     )
 
 
+def ticket_age(off: int) -> dict:
+    """The server doesn't take a ticket that is `off` milliseconds older than the client's hello says."""
+    return about(
+        "The server has opened the ticket, and looks at its age. The hello says how old the ticket was when the client sent it. By the "
+        f"server's own count, it is {abs(off) / 1000:.1f} seconds {'more' if off > 0 else 'less'}. Mbed TLS lets the two differ by 6 seconds, for a slow network or clocks that "
+        "don't run quite alike. This is too much, so it doesn't take the ticket, nor the early data, and goes on as with a new client."
+        "\n\nA client that comes back late has no trouble with this: its own count has gone on too. The two differ only if a hello was held up on "
+        "the way, or if it is a copy. And whoever has a copy can't correct the age, as the hello's binder covers it."
+        "\n\nIt isn't enough by itself. A copy that is sent sooner is taken, and one can be sent within a moment. So a server must also "
+        "remember the tickets that were used, or take nothing as early data that does harm if it is done twice.",
+        (8446, "8.3"), (8446, "4.2.10"), (8446, "8"),
+    )  # fmt: skip
+
+
 def in_between(kind: str, side: str) -> dict:
     """What an attacker in between does with what the two say. `side` is whom they are on this connection."""
     if kind == "app.request" and side == "server":
@@ -926,6 +940,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "had answered. Now they open a connection of their own and send the same bytes. They have no key, "
             "no ticket's secret and no certificate: in the lab, they get nothing but those bytes.\n\nIt needn't be a break-in: "
             "whoever runs a network that the client uses can do this.", *([(8446, "8"), (8446, "E.5")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "wire.waits":
+        return about(
+            f"Someone on the path saw what the client sent on its second connection, and keeps a copy. They wait for {e['seconds']} seconds before "
+            "they send it. A copy may come late for many reasons: whoever made it had no use for it before, or tries it again and again.",
+            *([(8446, "8")] if tls13 else []),
         )  # fmt: skip
     if kind == "wire.recorded":
         return about(
@@ -1233,8 +1253,9 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
     if kind == "lab.failed" and e.get("attacked") == "copy":
         return about(
             "The handshake doesn't end, and it can't: whoever this is has only the client's old messages. To go on, they would need "
-            "keys made from the ticket's secret, or the private key that goes with the client's key share.\n\nBut for early data, "
-            "this comes too late: the server read it before it could know.", (8446, "4.4.4"), (8446, "8"),
+            "keys made from the ticket's secret, or the private key that goes with the client's key share.\n\n"
+            + ("But for early data, this comes too late: the server read it before it could know." if e.get("read_early") else
+               "The server didn't read any early data from them either, so it did nothing for them."), (8446, "4.4.4"), (8446, "8"),
         )  # fmt: skip
     if kind == "lab.failed" and e["code"] == "-0x7280":
         return about(
