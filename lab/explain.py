@@ -342,9 +342,10 @@ ALERTS = {
     "nothing else that the client asks for has been considered.",
     "handshake_failure": "The server found no way to go on with what the two sides can do: no cipher, "
     "group or certificate that suits both. The alert doesn't say which.",
-    "decrypt_error": "The client's proof that it has the key (the binder) doesn't fit the key that the server has by that "
-    "name. So the two keys aren't the same, or they go with different hashes. The server stops before it has said "
-    "anything of itself.",
+    "decrypt_error": "The server can't use the key that the client named. Either the client's proof that it has the key "
+    "(the binder) doesn't fit the server's key by that name, so the two keys aren't the same. Or no cipher in common goes "
+    "with the key's hash, and then Mbed TLS sends this alert without looking at the proof. The server stops before it has "
+    "said anything of itself.",
     "missing_extension": "The server has no key by the name that the client gave. A server should then try a handshake "
     "with certificates. But this client offered only its key, and left out what a certificate needs "
     "(signature_algorithms), so the server says that something is missing. The alert unknown_psk_identity would say more, "

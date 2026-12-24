@@ -47,6 +47,7 @@ IN_ONE = [
     ({"tls": "1.3", "psk": "unknown"}, "server", "missing_extension", "no key for device-1"),
     ({"tls": "1.2", "psk": "unknown"}, "server", "unknown_psk_identity", "no key for device-1"),
     ({"tls": "1.3", "psk": "other-key"}, "server", "decrypt_error", "the client's proof doesn't fit the key"),
+    ({"tls": "1.3", "psk": "same", "ciphers": "aes256"}, "server", "decrypt_error", "no cipher in common goes with the key"),
     ({"tls": "1.2", "psk": "other-key"}, "server", "bad_record_mac", "it couldn't read the client's Finished"),
     ({"tls": "1.2", "server_tls": "1.3"}, "server", "protocol_version", "no version in common"),
     ({"tls": "1.2", "groups": "secp384r1"}, "client", "unsupported_certificate", "api.example: curve secp256r1 not taken"),
