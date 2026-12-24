@@ -129,13 +129,14 @@ def test_the_two_have_no_route_outside(monkeypatch):
 def test_a_run_needs_no_network():
     """QUA-2: the whole lab, Podman too, where the computer has only an
     unconnected loopback, as if every cable and radio were off."""
-    script = "cat /proc/net/route | wc -l; ls /sys/class/net; exec python3 -B lab/run.py"
+    # Not /sys/class/net: it still lists the interfaces of the computer.
+    script = "tail -n +3 /proc/net/dev; tail -n +2 /proc/net/route; echo; exec python3 -B lab/run.py"
     offline = ["podman", "unshare", "unshare", "--net", "sh", "-c", script]
     done = subprocess.run(offline, cwd=runner.ROOT, capture_output=True, text=True, check=False, timeout=60)
     assert done.returncode == 0, done.stderr
-    lines = done.stdout.splitlines()
-    assert int(lines[0]) <= 1 and lines[1] == "lo"  # no route but the heading, and no other interface
-    assert sum("lab.done" in line for line in lines) == 2
+    network, _, told = done.stdout.partition("\n\n")
+    assert [line.split(":")[0].strip() for line in network.splitlines()] == ["lo"]  # no other interface, and no route
+    assert told.count("lab.done") == 2
 
 
 @pytest.mark.parametrize("stuck", ["lab-client", "lab-server"])

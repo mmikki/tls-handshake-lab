@@ -153,7 +153,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | done: `scripts/start.sh`; the host also needs Python's `cryptography` |
-| QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | partial: half a second, or a little more, on the development computer (measured 2026-12-23), and it works where the computer has no network at all (`tests/test_run.py`) |
+| QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | done: half a second, or a little more, on the development computer (measured 2026-12-23), and it works where the computer has no network at all (`tests/test_run.py`) |
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | done: `tests/test_lessons.py` |
 | QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | planned |
 
