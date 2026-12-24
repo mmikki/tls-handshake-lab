@@ -12,6 +12,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --broken wrong-name --checks no-name
     python3 lab/run.py --psk same                         # a key that both have, and no certificates
     python3 lab/run.py --psk same --fresh none --leak later  # it leaks, and someone has recorded the connection
+    python3 lab/run.py --psk same --leak between          # someone in between has the key too
     python3 lab/run.py --tls 1.2 --resume id              # the server remembers the session, without a ticket
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
@@ -24,6 +25,7 @@ run and never used again (SEC-2).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -61,7 +63,7 @@ ROOT = Path(__file__).parents[1]
 RUNS = Path(os.environ.get("LAB_RUNS") or ROOT / "runs")
 # scripts/try-mbedtls.sh has one of its own, with another Mbed TLS.
 IMAGE = os.environ.get("LAB_IMAGE") or "tls-handshake-lab-unsafe"
-PORT = "4433"
+PORT, BETWEEN = "4433", "4434"  # the server's, and that of an attacker in between
 TIMEOUT = 20
 # What the server does with early data, as its program takes it.
 EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once"}
@@ -144,14 +146,18 @@ def listen(name: str, records: list[tuple[float, str, bytes]], key: str, log: Pa
                        input=json.dumps(given), text=True, stderr=out, check=False, timeout=2 * TIMEOUT)  # fmt: skip
 
 
-def pose(name: str, server: str, directory: Path, arguments: list[str], log: Path) -> None:
-    """Someone who got the pre-shared key connects as the client (LES-9), with
-    the lab's own client. Of the run's files they get the key, and no other."""
+def leak(directory: Path) -> Path:
+    """What someone has who got the pre-shared key (LES-9): of the run's files, the key and no other."""
     leaked = directory / "leaked"
     leaked.mkdir()
     (leaked / "client.psk").write_text((directory / "certs" / "client.psk").read_text())
+    return leaked
+
+
+def pose(name: str, server: str, directory: Path, arguments: list[str], log: Path) -> None:
+    """They connect as the client, with the lab's own client."""
     with open(log, "w") as out:
-        subprocess.run(container(name, f"container:{server}", leaked, "lab-client", "localhost", PORT, *arguments),
+        subprocess.run(container(name, f"container:{server}", leak(directory), "lab-client", "localhost", PORT, *arguments),
                        stderr=out, check=False, timeout=2 * TIMEOUT)  # fmt: skip
 
 
@@ -216,9 +222,16 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     offered = "" if setup["alpn"] == NO_ALPN else setup["alpn"]
     hosts = [part for h in served for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
     fresh = "without" if setup["fresh"] else "with"
-    server, late = None, {}
+    of_the_server = [setup["server_tls"], setup["server_alpn"],
+                     *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"], setup["fresh"])]  # fmt: skip
+    of_the_client = [offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"], setup["fresh"])]
+    server, attacker, late = None, None, {}
     try:
-        with open(logs["server"], "w") as server_log, open(logs["client"], "w") as client_log:
+        with (
+            open(logs["server"], "w") as server_log,
+            open(logs["client"], "w") as client_log,
+            open(logs["attacker"], "w") if setup["leak"] == "between" else contextlib.nullcontext() as attacker_log,
+        ):
             asked = {"server": time.monotonic()}
             server = subprocess.Popen(
                 container(
@@ -227,9 +240,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     certs,
                     "lab-server",
                     PORT,
-                    setup["server_tls"],
-                    setup["server_alpn"],
-                    *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"], setup["fresh"]),
+                    *of_the_server,
                     setup["client_auth"] or "no",
                     "/certs/devices.crt",
                     {"": "none", "yes": "keep", "lost": "lose", "id": "remember", "id-lost": "forget"}[setup["resume"]]
@@ -245,22 +256,36 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                 stderr=server_log,
             )
             wait_for(logs["server"], '"lab.listening"', server)
+            if setup["leak"] == "between":
+                # They take what the server takes, and offer it what the client offers: both are easy to find out.
+                asked["attacker"] = time.monotonic()
+                attacker = subprocess.Popen(
+                    container(attacker_name, f"container:{server_name}", leak(directory), "lab-between", BETWEEN, *of_the_server,
+                              "localhost", PORT, setup["tls"], names[0], *of_the_client, "/certs/client.psk", fresh),
+                    stderr=attacker_log)  # fmt: skip
+                wait_for(logs["attacker"], '"lab.listening"', attacker)
+            # The client can't tell: whoever is on the path decides where its connection ends.
+            port = BETWEEN if attacker else PORT
             asked["client"] = time.monotonic()
-            subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, setup["tls"],
-                                     ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"], setup["fresh"]), *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
+            subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", port, setup["tls"],
+                                     ca, *names, *of_the_client, *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
                                      "/certs/client.psk" if setup["psk"] else "-", fresh, "early" if setup["early"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             if setup["leak"] == "posing":
                 # What a client offers is in the clear in its hello, so whoever has the key can offer the same.
                 wait_for(logs["server"], '"lab.reconnect"', server)
                 if '"lab.reconnect"' in logs["server"].read_text():
                     pose(attacker_name, server_name, directory, [
-                        setup["tls"], "-", names[0], "-", offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"], setup["fresh"]),
+                        setup["tls"], "-", names[0], "-", *of_the_client,
                         "-", "-", "once", "/certs/client.psk", fresh, "-"], logs["attacker"])  # fmt: skip
             if setup["early"] in ("replayed", "once"):
                 # The lab is the path here, and what it saw is what both programs say that they sent.
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
                 if records := first_flight(heard, 2):
                     replay(attacker_name, server_name, records, logs["attacker"])
+            if attacker is not None:
+                attacker.wait(timeout=2 * TIMEOUT)
+                if '"side":"client"' not in logs["attacker"].read_text():  # the server would wait in vain
+                    subprocess.run(["podman", "stop", "--time", "0", server_name], check=False, capture_output=True)
             server.wait(timeout=2 * TIMEOUT)
             if setup["leak"] == "later":  # when all is over; the lab is the path here too
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
@@ -273,8 +298,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             subprocess.run(
                 ["podman", "rm", "--force", "--time", "0", "--ignore", name], check=False, capture_output=True
             )
-        if server is not None:
-            server.wait()
+        for process in (attacker, server):
+            if process is not None:
+                process.wait()
     timeline = [event for name, log in logs.items() if log.exists() for event in events(name, log)]
     for program, t in late.items():
         # One that had said how it ended had only its connection left to close.
@@ -291,9 +317,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     if setup["psk"]:
         title += f", with a pre-shared key: {CHOICES['psk'].options[setup['psk']]}"
         title += ", without a fresh key exchange" if setup["fresh"] else ""
-        title += {"": "", "later": ", and the key leaks later", "posing": ", and someone else gets the key"}[
-            setup["leak"]
-        ]
+        title += {"": "", "later": ", and the key leaks later", "posing": ", and someone else gets the key",
+                  "between": ", and someone in between has it too"}[setup["leak"]]  # fmt: skip
     elif setup["checks"]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["resume"]:
@@ -330,7 +355,7 @@ def main() -> int:
         for m in messages(timeline, program):
             if m["way"] == "sent":
                 lock = "encrypted" if m["encrypted"] else "in the clear"
-                arrow = f"{m['peer']} <-- server" if program == "server" else f"{program} --> server"
+                arrow = f"{m['peer']} <-- server" if program == "server" else f"{program} --> {m['peer']}"
                 lines.append((m["t"], f"{arrow}  {m['message']}  ({len(m['bytes'])} bytes, {lock})"))
     for t, line in sorted(lines):
         print(f"{(t - start) * 1000:7.1f} ms  {line}")

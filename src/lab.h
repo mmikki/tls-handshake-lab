@@ -21,6 +21,10 @@ void lab_started(void);
 /* lab_event("tls.sni", "name", name, "found", "yes", NULL): string fields. */
 void lab_event(const char *event, ...);
 
+/* From now on each event says as which side it is, "client" or "server", for a
+ * program that is both. NULL is for neither. */
+void lab_side(const char *name);
+
 /* Registers the debug output, the certificate checks and the key export. */
 void lab_observe_conf(mbedtls_ssl_config *conf, int debug_level);
 void lab_observe_ssl(mbedtls_ssl_context *ssl);
@@ -47,7 +51,8 @@ int lab_set_version(mbedtls_ssl_config *conf, const char *version);
 
 /* The cipher suites and the groups this side takes, as numbers of the TLS
  * registries with commas between, in order; "-" leaves Mbed TLS's own list.
- * The lists must live as long as conf does, so they can be set once. */
+ * The lists must live as long as conf does, so they can be set twice at most:
+ * once for each side. */
 int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, const char *groups);
 
 /* A key that this side has beforehand, and the identity that it goes by. */
@@ -57,10 +62,13 @@ typedef struct {
     unsigned char key[32];
 } lab_psk;
 
-/* Reads a file of one line, IDENTITY:KEY with the key in hexadecimal, records
- * it, and has TLS 1.3 take nothing but such a key: "with" a fresh key exchange
+/* Reads a file of one line, IDENTITY:KEY with the key in hexadecimal, and
+ * records it. */
+int lab_read_psk(const char *path, lab_psk *psk);
+
+/* Has TLS 1.3 take nothing but such a key: "with" a fresh key exchange
  * besides, or "without". In TLS 1.2 the cipher suites say which. */
-int lab_read_psk(const char *path, lab_psk *psk, const char *fresh, mbedtls_ssl_config *conf);
+void lab_set_fresh(mbedtls_ssl_config *conf, const char *fresh);
 
 /* "a,b" to a NULL-terminated list, which points into text. */
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1]);

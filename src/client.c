@@ -139,9 +139,10 @@ int main(int argc, char **argv)
     }
     lab_psk psk;
     if (strcmp(argv[13], "-") != 0) {
-        if (lab_read_psk(argv[13], &psk, argv[14], &conf) != 0) {
+        if (lab_read_psk(argv[13], &psk) != 0) {
             return 2;
         }
+        lab_set_fresh(&conf, argv[14]);
         if ((ret = mbedtls_ssl_conf_psk(&conf, psk.key, sizeof psk.key, (const unsigned char *)psk.identity,
                                         strlen(psk.identity))) != 0) {
             return lab_fail("pre-shared key", ret);

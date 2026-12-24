@@ -18,6 +18,7 @@ RUNS = (  # between them, every event but lab.text, a program's plain output, an
     {"psk": "same", "leak": "later"},
     {"psk": "same", "fresh": "none", "leak": "later"},
     {"psk": "same", "leak": "posing"},
+    {"psk": "same", "leak": "between"},
     {"alpn": "none", "no_alpn": "refuse"},
     {"tls": "1.2", "resume": "id-lost"},
     {"resume": "yes", "early": "refused"},
@@ -35,7 +36,7 @@ def test_the_document_has_the_events_and_fields_of_the_runs():
     recorded = {"lab.text": {"text"}, "lab.timeout": {"seconds"}}
     for choices in RUNS:
         for e in run(**choices)[1]:
-            recorded.setdefault(e["event"], set()).update(set(e) - {"program", "t", "event"})
+            recorded.setdefault(e["event"], set()).update(set(e) - {"program", "t", "event", "side"})
     assert documented() == recorded
 
 

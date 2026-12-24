@@ -24,7 +24,7 @@ SECTIONS = {
     (8446, "4.6.1"): "New Session Ticket Message", (8446, "C.4"): "Client Tracking Prevention",
     (5077, "3.1"): "Overview", (5077, "3.3"): "NewSessionTicket Handshake Message",
     (5077, "3.4"): "Interaction with TLS Session ID", (5077, "5.8"): "Identity Privacy, Anonymity, and Unlinkability",
-    (8446, "4.2.11.2"): "PSK Binder", (4279, "2"): "PSK Key Exchange Algorithm", (4279, "7.3"): "Identity Privacy", (4279, "7.1"): "Perfect Forward Secrecy (PFS)",
+    (8446, "4.2.11.2"): "PSK Binder", (4279, "2"): "PSK Key Exchange Algorithm", (4279, "7"): "Security Considerations", (4279, "7.3"): "Identity Privacy", (4279, "7.1"): "Perfect Forward Secrecy (PFS)",
     (8446, "4.2.9"): "Pre-Shared Key Exchange Modes", (8446, "E.1"): "Handshake",
     (5489, "2"): "ECDHE_PSK Key Exchange Algorithm",
     (5246, "7.3"): "Handshake Protocol Overview", (5246, "F.1.4"): "Resuming Sessions",
@@ -456,6 +456,7 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
 
 
 POSES = "This is the attacker, who runs an ordinary TLS client with the leaked key. What is said of the client here goes for them."
+SERVES = "This is the attacker, who is the server on this connection, with the leaked key. What is said of the server here goes for them."
 
 
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
@@ -888,6 +889,27 @@ def state(e: dict, tls13: bool) -> dict:
     )
 
 
+def in_between(kind: str, side: str) -> dict:
+    """What an attacker in between does with what the two say. `side` is whom they are on this connection."""
+    if kind == "app.request" and side == "server":
+        return about(
+            "The attacker reads the client's request. The client encrypted it, but with keys that it made together with them.\n\n"
+            "Next they connect to the real server, as the client."
+        )
+    if kind == "app.request":
+        return about(
+            "The attacker asks the server for something else: an order, where the client only said hello. TLS protects what is sent on a connection "
+            "from changes, but these are two connections, and between them everything is in the clear."
+        )
+    if side == "client":
+        return about(
+            "The attacker reads the server's answer. It says that an order was done, which the client would notice."
+        )
+    return about(
+        "The attacker takes the order out of the answer and encrypts the rest for the client, with the keys of the first connection."
+    )
+
+
 def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str = "") -> dict | None:
     """What one of the programs' own events means, or None. `certificate_asked`
     is whether the server asked the client for one on this connection, and
@@ -960,6 +982,11 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "It must know that this can happen, and keep the request until then.\n\nIt must be careful too. A client that sends again "
             "whatever wasn't answered can be made to have it done twice.", (8446, "4.2.10"), (8446, "E.5"),
         )  # fmt: skip
+    if kind == "app.order" and e.get("attacked") == "between":
+        return about(
+            "The server does an order for device-1, and device-1 never gave one. The client asked for a greeting, and the attacker sent this "
+            "in its place. The server's records will say that the device ordered it."
+        )
     if kind == "app.order" and e["orders"] != "1":
         return about(
             f"The server does the order again: that is {e['orders']} now, and the client asked for one. Nothing was broken into. "
@@ -1083,6 +1110,33 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "meant, and that one takes the message for its own protocol. Mbed TLS would go on: the lab's program decides this.",
             (7301, "3.2"), (9325, "3.8"),
         )  # fmt: skip
+    if e.get("side") and kind in ("app.request", "app.answer"):
+        return in_between(kind, e["side"])
+    if kind == "tls.connected" and e.get("attacked") == "between" and e["program"] == "client":
+        return about(
+            f"For the client, the handshake is done, with {e['cipher_suite']}, and all is well. It checked that the other side has the key, "
+            "and this one has. But it isn't the server: it is the attacker. On the path, they could answer the client's connection "
+            "themselves.\n\nBoth sides have the same key, so the one that a client keeps is also enough to pose as the server. A "
+            "certificate is different: a server shows it and keeps the private key to itself, so nothing that a client has "
+            "can stand in for that.\n\nA fresh key exchange makes no difference: the client did it with the attacker.",
+            *([(8446, "2.2"), (8446, "E.1")] if tls13 else [(4279, "7")]),
+        )  # fmt: skip
+    if kind == "app.answer" and e.get("attacked") == "between" and e["program"] == "client":
+        return about(
+            "The client has decrypted the answer, and it is what it would have expected. Nothing here shows that the server was asked for something "
+            "else, or that anyone but the server has read it. The encryption did its work, but only as far as the attacker."
+        )
+    if kind == "app.answer" and e.get("attacked") == "between":
+        return about(
+            "The server sends its answer, encrypted, to whom it takes for device-1. It says that an order was done, but the attacker "
+            "is the one who reads that."
+        )
+    if kind == "lab.psk" and e["program"] == "attacker" and e.get("attacked") == "between":
+        return about(
+            f"Someone who can change where the client's connection goes has got hold of the key for {e['identity']}: whoever runs a network that "
+            "the client uses, for one. In the lab they get nothing else. With the key they can be the server to the client, and the client to the server.",
+            (8446, "2.2") if tls13 else (4279, "2"),
+        )  # fmt: skip
     if kind == "lab.psk" and e["program"] == "attacker":
         return about(
             f"Someone else has got hold of the key for {e['identity']}: from a device that was stolen or thrown away, from a backup, or from "
@@ -1107,7 +1161,7 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             else f"The client says that it is {e['identity']}, and the server has no key by that name."
         )
         return about(text, (8446, "4.2.11") if tls13 else (4279, "2"))
-    if kind == "tls.connected" and e.get("attacked") == "posing":
+    if kind == "tls.connected" and e.get("attacked") in ("posing", "between"):
         return about(
             f"For the server, the handshake is done, with {e['cipher_suite']}, and all is well. It checked that the client has the key, "
             "and this one has. TLS shows who has a key, not who should have it, so nothing here tells the server that this is someone else."
@@ -1171,12 +1225,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "something that never came. TLS has no time limit of its own over TCP: a program must set one, or whoever "
             "connects and says nothing keeps it waiting."
         )
-    if kind == "lab.failed" and e.get("attacked") and not tls13:
+    if kind == "lab.failed" and e.get("attacked") == "copy" and not tls13:
         return about(
             "The handshake doesn't end, and it can't: whoever this is has only the client's old message, and not the master "
             "secret that the next ones need. The server did nothing for them."
         )
-    if kind == "lab.failed" and e.get("attacked"):
+    if kind == "lab.failed" and e.get("attacked") == "copy":
         return about(
             "The handshake doesn't end, and it can't: whoever this is has only the client's old messages. To go on, they would need "
             "keys made from the ticket's secret, or the private key that goes with the client's key share.\n\nBut for early data, "

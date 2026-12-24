@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from messages import ATTACKER, as_attacker, as_client
+from messages import ATTACKER, as_attacker, as_client, between, rejoined
 
 _DUMP = re.compile(r"dumping '(.*)' \((\d+) bytes\)$")
 _ROW = re.compile(r"[0-9a-f]{4}:  ((?:[0-9a-f]{2} )+)")
@@ -101,6 +101,8 @@ def split(block: bytes, key: int, least: int, iv: int) -> dict[str, str]:
 def keys(timeline: list[dict], program: str) -> list[dict]:
     """The secrets that `program` derived, in order: `tls.keys` for those that
     records are encrypted with, and `tls.derived` for those they come from."""
+    if between(timeline):
+        return rejoined(keys, timeline, program)
     if program == ATTACKER:
         return as_attacker(keys(as_client(timeline), "client"))
     found: list[dict] = []

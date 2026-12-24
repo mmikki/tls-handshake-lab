@@ -11,7 +11,7 @@ if they change.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from fields import decode
 
@@ -39,7 +39,9 @@ TOO_MUCH, TAKEN = "EarlyData: Too much early data received", "Received early dat
 
 # The third connection to the server, if there is one, is from someone who
 # sends a copy of the client's early data (lab/attacker.py). An attacker with
-# the client's own key comes on the second: they run the lab's client.
+# the client's own key comes on the second: they run the lab's client. One in
+# between has the client's connection, which is the first, and one of their own
+# to the server, the second.
 ATTACKER, ATTACK, POSING = "attacker", 3, 2
 PEERS = {"client": "server", "server": "client", ATTACKER: "server"}
 
@@ -49,7 +51,48 @@ _HEX = re.compile(r"[0-9a-f]{4}:  ((?:[0-9a-f]{2} )+)")
 
 def posing(timeline: Iterable[dict]) -> bool:
     """Whether the run has an attacker who does TLS as the client, with its key."""
-    return any((e["program"], e["event"]) == (ATTACKER, "lab.psk") for e in timeline)
+    return any((e["program"], e["event"]) == (ATTACKER, "mbedtls.debug") and "side" not in e for e in timeline)
+
+
+def between(timeline: Iterable[dict]) -> bool:
+    """Whether the run has an attacker in between, who is the server to the
+    client and the client to the server. Their events say which (src/between.c)."""
+    return any(e["program"] == ATTACKER and "side" in e for e in timeline)
+
+
+# Of each of the two connections of such a run, whom the attacker is there.
+SIDES = {1: "server", 2: "client"}
+
+
+def halves(timeline: Iterable[dict]) -> dict[int, list[dict]]:
+    """The two connections of such a run, each as a run of its own, between a
+    client and a server. What the attacker did as neither goes with the first."""
+    found: dict[int, list[dict]] = {number: [] for number in SIDES}
+    for e in timeline:
+        if e["program"] != ATTACKER:
+            found[1 if e["program"] == "client" else 2].append(e)
+        elif "side" not in e:
+            found[1].append(e)
+        else:
+            number = next(n for n, side in SIDES.items() if side == e["side"])
+            found[number].append({**e, "program": e["side"]})
+    return found
+
+
+def rejoined(how: Callable[[list[dict], str], list[dict]], timeline: Iterable[dict], program: str) -> list[dict]:
+    """What `how` finds of `program` in a run with an attacker in between: it
+    is asked of each connection, as of a run of its own."""
+    found = []
+    for number, half in halves(timeline).items():
+        names = {SIDES[number]: ATTACKER}
+        for role in ("client", "server"):
+            if names.get(role, role) == program:
+                found += [
+                    {**x, "program": program, "connection": number}
+                    | ({"peer": names.get(x["peer"], x["peer"])} if "peer" in x else {})
+                    for x in how(half, role)
+                ]
+    return found
 
 
 def as_client(timeline: Iterable[dict]) -> list[dict]:
@@ -222,6 +265,8 @@ class Reader:
 def messages(events: Iterable[dict], program: str) -> list[dict]:
     """What `program` sent and received, in its own order."""
     events = list(events)
+    if between(events):
+        return rejoined(messages, events, program)
     posed = posing(events)
     if posed and program == ATTACKER:
         return as_attacker(messages(as_client(events), "client"))
