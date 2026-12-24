@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import explain
+from causes import causes, unread
 from choices import choices
 from compare import failures
 from keys import keys
@@ -67,13 +68,14 @@ WORDS = {
 }
 
 
-def message_event(message: dict) -> dict:
+def message_event(message: dict, cause: str | None = None) -> dict:
     fields = message["fields"]
     event = {
         "level": "error" if fields.get("alert_level") == "fatal" else "info",
         "event": f"tls.{message['way']}",
         "to" if message["way"] == "sent" else "from": PEER[message["program"]],
         "message": message["message"],
+        **({"cause": cause} if cause else {}),
         **{k: fields[k] for k in SHOWN if k in fields},
         "details": {k: v for k, v in fields.items() if k not in SHOWN} | {"bytes": message["bytes"].hex()},
     }
@@ -189,22 +191,11 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     told = [m for program in PEER for m in messages(timeline, program)]
     offered = {m["connection"]: m["fields"].get("versions", "") for m in told if m["message"] == "ClientHello"}
     tls13 = tls == "1.3" or (tls is None and "TLS 1.3" in offered.get(1, ""))
-    steps = [(m["t"], m["program"], message_event(m)) for m in told]
-    for m, (_, program, event) in zip(told, steps, strict=True):
-        if m["message"] == "unreadable record":
-            # It is one that the other side sent, so it isn't an arrow of its
-            # own. One sent in the clear has the same bytes; of one sent with
-            # other keys, only the peer's last alert before it can be meant, if there is one.
-            earlier = [(o, s) for o, s in zip(told, steps, strict=True)
-                       if o["way"] == "sent" and o["program"] == PEER[program] and o["t"] <= m["t"]]  # fmt: skip
-            same = [s for o, s in earlier if o["bytes"] == m["bytes"]]
-            sealed = [(o, s) for o, s in earlier if o["encrypted"]]
-            alerts = [s for o, s in sealed if o["message"].startswith("Alert ")]
-            # With another pre-shared key in TLS 1.2, it is the first encrypted one: the Finished.
-            finished = [s for o, s in sealed if o["message"] == "Finished"]
-            if found := same or alerts[-1:] or finished[-1:]:
-                event["message"] = found[0][2]["message"]
-                found[0][2][f"read_by_{program}"] = False
+    why = causes(timeline)
+    steps = [(m["t"], m["program"], message_event(m, why.get((m["program"], m["t"])))) for m in told]
+    for received, sent in unread(told):  # it is one that the other side sent, so it isn't an arrow of its own
+        steps[received][2]["message"] = steps[sent][2]["message"]
+        steps[sent][2][f"read_by_{told[received]['program']}"] = False
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, program, event) in zip(told, steps, strict=True):

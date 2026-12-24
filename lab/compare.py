@@ -7,6 +7,7 @@ import itertools
 import json
 from pathlib import Path
 
+from causes import causes
 from messages import messages
 from scenario import CHOICES, load
 
@@ -38,12 +39,17 @@ def facts(timeline: list[dict]) -> dict[str, str]:
     hello = next((m["fields"] for m in client if m["message"] == "ServerHello"), {})
     connected = next((e for e in timeline[again:] if e["event"] == "tls.connected"), None)
     fatal = [m for m in sent if m["fields"].get("alert_level") == "fatal"]
+    why = causes(timeline)
     answered = any(e["event"] == "app.answer" and e["program"] == "client" for e in timeline[again:])
     return {
         "The outcome": "the client got its answer" if answered else "it failed: "
         + "; ".join(failures(timeline)),
         "The alerts that ended it": "; ".join(
             f"{m['message'].removeprefix('Alert ')}, from the {m['program']}" for m in sorted(fatal, key=lambda m: m["t"])
+        )
+        or "none",
+        "What caused them": "; ".join(
+            why.get((m["program"], m["t"]), "not known") for m in sorted(fatal, key=lambda m: m["t"])
         )
         or "none",
         "Round trips before the client's request": str(waits) if request is not None else NOT_REACHED,
