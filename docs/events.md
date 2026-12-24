@@ -36,7 +36,7 @@ wrong; `problems` is the same in words.
 |---|---|---|
 | `cert.issuer` | `subject`, `issuer`, `candidate`, `source`, `result` | One certificate was considered as the issuer of `subject`, whose issuer should be `issuer`. `source` is `trusted` or `sent`. `result` is `issuer`, or why it isn't: `other name`, `not allowed to sign`, `chain too long`, `bad signature`, `out of date`. When none is left, it is `no issuer found`, and `candidate` and `source` are empty. From [patch 0001](../patches/0001-report-each-issuer-considered.patch) |
 | `cert.checked` | `depth`, `flags`, `subject`, `issuer`, `problems`, `expected` | A certificate was checked, from the root down to `depth` 0, a number. `expected` is the name that the server's certificate must have, on the client and at depth 0 only, and empty if the client doesn't check it |
-| `cert.unfit` | `flags`, `problems` | The peer's certificate isn't for this use. Mbed TLS checks that after the rest. Recorded when the handshake is over, with the time of the check |
+| `cert.unfit` | `flags`, `problems` | The peer's certificate isn't for this use, or in TLS 1.2, its key is on a curve that isn't among this side's groups (flag 0x10000). Mbed TLS checks that after the rest. Recorded when the handshake is over, with the time of the check |
 | `cert.unchecked` | `skipped` | The client left out a check, because the setup says so: the `name`, or `everything` |
 
 ## The request and the answer

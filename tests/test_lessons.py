@@ -4,8 +4,9 @@ change of the lab can't make a lesson untrue without a test failing."""
 import pytest
 from compare import facts
 from conftest import find, run
+from forecast import conflicts
 from messages import messages
-from scenario import PRESETS
+from scenario import PRESETS, checked
 
 OUTCOME, ALERTS = "The outcome", "The alerts that ended it"
 TRIPS, CHECKED = "Round trips before the client's request", "Certificates the client checked"
@@ -108,3 +109,6 @@ def test_a_lesson_shows_what_it_says(title, about, choices):
     if OUTCOME not in expected:
         assert came[OUTCOME].startswith("it failed: ")
     assert also is None or also(timeline), about
+    setup = checked(choices)
+    if not setup["broken"]:  # the page warns of the lessons that fail, and of no other (CFG-8)
+        assert bool(conflicts(setup)) == came[OUTCOME].startswith("it failed: ")

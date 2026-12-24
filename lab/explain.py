@@ -16,7 +16,7 @@ SECTIONS = {
     (5246, "7.4.1.2"): "Client Hello", (5246, "7.4.1.3"): "Server Hello", (5246, "7.4.2"): "Server Certificate",
     (5246, "7.4.5"): "Server Hello Done", (5246, "7.4.9"): "Finished",
     (5246, "6.3"): "Key Calculation", (5246, "8.1"): "Computing the Master Secret", (7627, "4"): "The Extended Master Secret",
-    (8422, "5.4"): "Server Key Exchange", (8422, "5.7"): "Client Key Exchange",
+    (8422, "5.3"): "Server Certificate", (8422, "5.6"): "Client Certificate", (8422, "5.4"): "Server Key Exchange", (8422, "5.7"): "Client Key Exchange",
     (8446, "2.2"): "Resumption and Pre-Shared Key (PSK)", (8446, "4.2.11"): "Pre-Shared Key Extension",
     (8446, "4.6.1"): "New Session Ticket Message", (8446, "C.4"): "Client Tracking Prevention",
     (5077, "3.1"): "Overview", (5077, "3.3"): "NewSessionTicket Handshake Message",
@@ -26,6 +26,9 @@ SECTIONS = {
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
 }  # fmt: skip
+
+
+BAD_KEY = 0x10000  # MBEDTLS_X509_BADCERT_BAD_KEY; in cert.unfit, the certificate's curve
 
 
 def about(text: str, *sections: tuple[int, str]) -> dict:
@@ -210,7 +213,8 @@ ALERTS = {
     "no_certificate": "The server demands a certificate, and the client sent none. The right alert for this in TLS 1.3 "
     "is certificate_required. This one is from SSL 3.0 and must not be sent any more, but Mbed TLS 4.1.2 does.",
     "unsupported_certificate": "The {sender} refuses the certificate: it isn't of a kind that fits here, such as one "
-    "for clients that a server shows, or the other way round.",
+    "for clients that a server shows, or the other way round. In TLS 1.2 it can also be that its key is on a curve "
+    "that the {sender} doesn't take.",
     "handshake_failure": "The server found no way to go on with what the two sides can do: no cipher, "
     "group or certificate that suits both. The alert doesn't say which.",
     "bad_record_mac": "A record didn't decrypt, or its integrity check failed. It could be an attack, so the "
@@ -399,6 +403,18 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool
         return certificate_issuer(e)
     if kind == "cert.checked":
         return certificate_checked(e)
+    if kind == "cert.unfit" and e["flags"] & BAD_KEY:
+        other = "server" if e["program"] == "client" else "client"
+        text = (
+            f"The {e['program']} finds that the key in the {other}'s certificate is on a curve that isn't among its own "
+            "groups. In TLS 1.2 those are for the certificate's key too, and not only for the key exchange. In TLS 1.3 "
+            "they are for the key exchange only."
+        )
+        if other == "client":
+            text += " RFC 8422 asks this of a server's certificate, and Mbed TLS of a client's too."
+        if e["flags"] & ~BAD_KEY:
+            text += f"\n\nIt finds more than that: {e['problems'].strip()}"
+        return about(text, (8422, "5.3" if other == "server" else "5.6"))
     if kind == "cert.unfit":
         return about(
             f"The {e['program']} finds that the certificate isn't meant for this, though a CA it trusts issued it: "

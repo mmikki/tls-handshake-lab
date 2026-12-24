@@ -1,0 +1,57 @@
+"""The warnings about a setup that can't work (CFG-8), held against real runs:
+each setup that they warn of fails, and its neighbour, which they don't warn
+of, works."""
+
+import pytest
+from conftest import run
+from forecast import conflicts
+from scenario import checked
+
+ONLY = {"client_auth": "required"}
+MUTUAL = ONLY | {"client_cert": "good"}
+
+
+@pytest.mark.parametrize(
+    "expected, choices",
+    [
+        ("host", {"sni": "other.example"}),
+        ("name", {"sni": "none"}),
+        ("", {"sni": "none", "checks": "no-name"}),
+        ("", {"sni": "none", "names": "wildcard"}),
+        ("alpn", {"alpn": "hello/2", "server_alpn": "hello/1"}),
+        ("", {"alpn": "none", "server_alpn": "hello/2"}),
+        ("ciphers", {"ciphers": "aes256", "server_ciphers": "aes128"}),
+        ("", {"ciphers": "aes256"}),
+        ("", {"server_ciphers": "chacha20"}),
+        ("groups", {"groups": "secp256r1", "server_groups": "secp384r1"}),
+        ("groups", {"groups": "secp384r1", "server_groups": "x25519,secp256r1", "key": "p384"}),
+        ("", {"groups": "x25519,secp256r1", "server_groups": "secp256r1"}),
+        # In TLS 1.2, the groups are for the certificates' keys too.
+        ("curve 1.2", {"groups": "secp256r1", "key": "p384"}),
+        ("", {"groups": "secp256r1", "key": "p384", "checks": "nothing"}),
+        ("", {"groups": "secp256r1", "key": "p256", "ca_key": "p384"}),
+        ("", {"groups": "secp384r1", "key": "rsa2048"}),
+        ("", {"server_groups": "secp256r1", "key": "p384"}),  # the reader's groups count, not the owner's
+        ("client-curve 1.2", MUTUAL | {"server_groups": "secp384r1"}),
+        ("", {"client_auth": "optional", "client_cert": "good", "server_groups": "secp384r1"}),
+        ("client", ONLY),
+        ("client", ONLY | {"client_cert": "expired"}),
+        ("client", ONLY | {"client_cert": "wrong-usage"}),
+        ("issuer", ONLY | {"client_cert": "untrusted"}),
+        ("issuer", MUTUAL | {"server_trusts": "another"}),
+        ("", ONLY | {"client_cert": "untrusted", "server_trusts": "another"}),
+        ("", ONLY | {"client_cert": "untrusted", "server_trusts": "both"}),
+        ("", {"client_auth": "optional", "client_cert": "expired"}),
+        ("host ciphers", {"sni": "other.example", "ciphers": "aes128", "server_ciphers": "aes256"}),
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("tls", ["1.3", "1.2"])
+def test_a_setup_fails_if_the_page_warns_of_it_and_only_then(tls, expected, choices):
+    setup = checked(choices | {"tls": tls})
+    if expected.endswith(" 1.2"):
+        expected = expected.removesuffix(" 1.2") if tls == "1.2" else ""
+    assert list(conflicts(setup)) == expected.split()
+    _, timeline = run(**{"alpn": setup["alpn"], "server_alpn": setup["server_alpn"], **choices, "tls": tls})
+    worked = sum(e["event"] == "lab.done" for e in timeline) == 2
+    assert worked == (not expected)

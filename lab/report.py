@@ -85,7 +85,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         good = not e["flags"]
         return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", e["problems"].strip(), good
     if kind == "cert.unfit":
-        return "certificate not fit for this", e["problems"].strip(), False
+        bad = "certificate's curve not taken" if e["flags"] & explain.BAD_KEY else "certificate not fit for this"
+        return bad, e["problems"].strip(), False
     if kind == "cert.unchecked":
         return (
             f"{'certificate' if e['skipped'] == 'everything' else 'name'} not checked",

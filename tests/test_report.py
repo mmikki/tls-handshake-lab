@@ -100,6 +100,7 @@ def runs():
             for own in ("", *CLIENT):
                 choices = {"tls": tls, "client_auth": auth, "client_cert": own}
                 yield pytest.param(choices, id=f"{tls}-{auth}-{own or 'none'}")
+        yield pytest.param({"tls": tls, "key": "p384", "groups": "secp256r1"}, id=f"{tls}-other-curve")
         for names in ("both", "wildcard"):
             yield pytest.param({"tls": tls, "key": "rsa2048", "names": names}, id=f"{tls}-{names}")
         for broken in BROKEN:
@@ -123,6 +124,29 @@ def test_every_step_of_the_story_is_explained(choices):
     if choices["tls"] == "1.2":
         linked = {link["title"] for step in drawn for link in step["about"]["links"]}
         assert not any(title.startswith("RFC 8446") for title in linked), linked
+
+
+MUTUAL = {"client_auth": "required", "client_cert": "good"}
+
+
+@pytest.mark.parametrize(
+    "choices, label, says, link",
+    [
+        ({"key": "p384", "groups": "secp256r1"}, "certificate's curve not taken", "the server's certificate is on a curve",
+         "RFC 8422, 5.3"),
+        (MUTUAL | {"server_groups": "secp384r1"}, "certificate's curve not taken", "the client's certificate is on a curve",
+         "RFC 8422, 5.6"),
+        ({"broken": "wrong-usage-sent"}, "certificate not fit for this", "in its extended key usage", "RFC 5280, 4.2.1.12"),
+    ],
+    ids=["server-curve", "client-curve", "usage"],
+)  # fmt: skip
+def test_a_certificate_refused_after_the_rest_is_explained_by_its_own_reason(choices, label, says, link):
+    model = for_the_lab(arrows(run(tls="1.2", **choices)[0])[0])
+    (step,) = [s for s in model["steps"] if s["record"]["attributes"].get("event") == "cert.unfit"]
+    text = " ".join(step["about"]["text"])
+    assert step["label"] == label and says in text
+    assert ("curve" in text) != ("extended key usage" in text)
+    assert [found["title"].partition(":")[0] for found in step["about"]["links"]] == [link]
 
 
 def test_the_checks_are_shown_from_the_start():

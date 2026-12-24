@@ -105,6 +105,15 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   server takes the first of the client's that it has, and in 1.2 the first of
   its own, unless it is told otherwise.
 
+- **In TLS 1.2, the groups are for the certificates' keys too.** A side
+  refuses an ECDSA certificate whose curve isn't among its own groups, even
+  if a group for the key exchange is in common. In TLS 1.3 they are for the
+  key exchange only. RFC 8422 (5.1, 5.3) says that a server must respect the
+  client's curves, and nothing of the kind for a client's certificate. Mbed
+  TLS's server sends the certificate anyway, and the client refuses it. Its
+  check for this (`ssl_pick_cert`) compares numbers of two different kinds,
+  and seems never to apply.
+
 - **One name serves for both the SNI and the check.** `mbedtls_ssl_set_hostname`
   sets the host that the client asks for and the one that the certificate must
   name, so a client can't leave out one of them only. That is a safe default.
