@@ -172,17 +172,16 @@ def test_the_certificates_are_made_in_a_container_of_their_own(tmp_path, monkeyp
 
 def test_podman_keeps_no_log_of_what_the_programs_print(monkeypatch):
     """SEC-2: its log can be the system's, where the run's secrets would stay."""
-    stopped, drivers = runner.stopped, []
+    real, drivers = subprocess.run, []
 
-    def looks(name, asked):
-        form = "{{.HostConfig.LogConfig.Type}}"
-        found = subprocess.run(
-            ["podman", "inspect", "--format", form, name], capture_output=True, text=True, check=True
-        )
-        drivers.append(found.stdout.strip())
-        return stopped(name, asked)
+    def looks(command, *args, **more):
+        if command[:2] == ["podman", "rm"]:  # the last moment that they are there
+            names = [command[-1], command[-1].removesuffix("server") + "client"]
+            form = ["podman", "inspect", "--format", "{{.HostConfig.LogConfig.Type}}", *names]
+            drivers.extend(real(form, capture_output=True, text=True, check=True).stdout.split())
+        return real(command, *args, **more)
 
-    monkeypatch.setattr(runner, "stopped", looks)
+    monkeypatch.setattr(runner.subprocess, "run", looks)
     _, timeline = run()
     assert drivers == ["none", "none"] and find(timeline, "tls.secret", "client")  # the lab has them
 
@@ -236,6 +235,17 @@ def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
     assert '"outcome":"failed"' in page and "stopped: out of time" in page and "the lab stopped it" in page
     left = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True)
     assert directory.name not in left.stdout
+
+
+@pytest.mark.parametrize("leak", ["later", "posing", "between"])
+def test_no_container_of_someone_with_the_key_is_left(own_run, leak):
+    """RUN-3: of the client, the server and the attacker."""
+    directory, timeline = run(psk="same", fresh="none" if leak == "later" else "", leak=leak)
+    assert find(timeline, "lab.done", "attacker")
+    listed = subprocess.run(
+        ["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True
+    )
+    assert directory.name not in listed.stdout
 
 
 @pytest.mark.parametrize("took, counts", [(2.0, False), (2.6, False), (2.75, True), (3.0, True), (8.0, True)])
@@ -604,6 +614,7 @@ def test_what_a_killed_run_left_is_removed_by_a_later_one(monkeypatch):
         return subprocess.run(["podman", "container", "exists", ident], check=False).returncode == 0
 
     monkeypatch.setattr(runner, "LABEL", label)
+    monkeypatch.setitem(runner.CLEARED, "next", 0.0)
     server, another, running = (made("--network", "none", *own) for own in (("--label", label), (), ("--label", label)))
     client = made("--network", f"container:{server}", "--label", label)  # Podman removes a server only after it
     try:
@@ -613,6 +624,9 @@ def test_what_a_killed_run_left_is_removed_by_a_later_one(monkeypatch):
         assert there(server) and there(client)  # it may be of a run that is going on
         time.sleep(2.1)  # Podman rounds the limit to whole seconds
         monkeypatch.setattr(runner, "LEFT_OVER", "1s")
+        run()
+        assert there(server) and there(client)  # it has just looked
+        monkeypatch.setitem(runner.CLEARED, "next", 0.0)
         run()
         assert [there(c) for c in (server, client, another, running)] == [False, False, True, True]
     finally:

@@ -6,6 +6,11 @@
 and that the patches change nothing in Mbed TLS but the events. It takes about
 ten minutes. The tests need Python's `cryptography` on the host; the lab doesn't.
 
+Tests that look at the same setup share one run of it. A test that changes the
+lab (with `monkeypatch`), or asks for `own_run`, gets a run of its own. With
+`LAB_SHARE_RUNS=no` in the environment, every test does; that takes about twice
+as long.
+
 ## Versions
 
 Each release is a git tag, `vX.Y.Z`. Before 1.0, a new Y can change anything

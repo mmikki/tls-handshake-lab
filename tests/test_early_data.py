@@ -160,7 +160,7 @@ def test_the_attacker_is_given_nothing_but_the_records(monkeypatch, tmp_path):
 
 
 @each_version
-def test_no_container_of_the_attack_is_left(tls):
+def test_no_container_of_the_attack_is_left(own_run, tls):
     directory, _ = run(tls=tls, **COPIED)
     listed = subprocess.run(
         ["podman", "ps", "--all", "--format", "{{.Names}}"], capture_output=True, text=True, check=True
