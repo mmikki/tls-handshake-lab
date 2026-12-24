@@ -27,12 +27,22 @@ static void put_string(const char *s, size_t len)
     putc('"', stderr);
 }
 
-static void begin(const char *event)
+static void begin_at(struct timespec t, const char *event)
+{
+    fprintf(stderr, "{\"t\":%lld.%09ld,\"event\":", (long long)t.tv_sec, t.tv_nsec);
+    put_string(event, strlen(event));
+}
+
+static struct timespec now(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t); /* one clock for both containers */
-    fprintf(stderr, "{\"t\":%lld.%09ld,\"event\":", (long long)t.tv_sec, t.tv_nsec);
-    put_string(event, strlen(event));
+    return t;
+}
+
+static void begin(const char *event)
+{
+    begin_at(now(), event);
 }
 
 static void field(const char *key, const char *value, size_t len)
@@ -61,6 +71,8 @@ void lab_event(const char *event, ...)
     va_end(args);
 }
 
+static struct timespec found_unfit; /* when Mbed TLS last said that a certificate is */
+
 static void on_debug(void *ctx, int level, const char *file, int line, const char *text)
 {
     (void)ctx;
@@ -68,6 +80,9 @@ static void on_debug(void *ctx, int level, const char *file, int line, const cha
     size_t len = strlen(text);
     while (len > 0 && text[len - 1] == '\n') {
         len--;
+    }
+    if (strncmp(text, "bad certificate (", 17) == 0) {
+        found_unfit = now();
     }
     begin("mbedtls.debug");
     fprintf(stderr, ",\"level\":%d,\"line\":%d", level, line);
@@ -180,7 +195,8 @@ void lab_observe_ssl(mbedtls_ssl_context *ssl)
     mbedtls_ssl_set_export_keys_cb(ssl, on_key, NULL);
 }
 
-/* The checks of what a certificate is for come after the verify callback. */
+/* The checks of what a certificate is for come after the verify callback. They
+ * are reported when the handshake is over, with the time they were made. */
 static void late_problems(const mbedtls_ssl_context *ssl)
 {
     uint32_t flags = mbedtls_ssl_get_verify_result(ssl);
@@ -191,7 +207,7 @@ static void late_problems(const mbedtls_ssl_context *ssl)
     if (flags != 0) {
         char why[512] = "";
         mbedtls_x509_crt_verify_info(why, sizeof why, "", flags);
-        begin("cert.unfit");
+        begin_at(found_unfit.tv_sec != 0 ? found_unfit : now(), "cert.unfit");
         fprintf(stderr, ",\"flags\":%lu", (unsigned long)flags);
         field("problems", why, strlen(why));
         end();

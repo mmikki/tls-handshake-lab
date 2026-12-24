@@ -210,7 +210,7 @@ ALERTS = {
     "no_certificate": "The server demands a certificate, and the client sent none. The right alert for this in TLS 1.3 "
     "is certificate_required. This one is from SSL 3.0 and must not be sent any more, but Mbed TLS 4.1.2 does.",
     "unsupported_certificate": "The {sender} refuses the certificate: it isn't of a kind that fits here, such as one "
-    "for servers that a client shows.",
+    "for clients that a server shows, or the other way round.",
     "handshake_failure": "The server found no way to go on with what the two sides can do: no cipher, "
     "group or certificate that suits both. The alert doesn't say which.",
     "bad_record_mac": "A record didn't decrypt, or its integrity check failed. It could be an attack, so the "
@@ -402,7 +402,8 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: bool
     if kind == "cert.unfit":
         return about(
             f"The {e['program']} finds that the certificate isn't meant for this, though a CA it trusts issued it: "
-            f"{e['problems'].strip()} Otherwise, whoever has a certificate of one kind could pose as the other.",
+            f"{e['problems'].strip()}. The certificate says itself what it is for, in its extended key usage. Without this check, "
+            "whoever has a certificate of one kind could pose as the other: any client as a server, for one.",
             (5280, "4.2.1.12"),
         )
     if kind == "cert.unchecked" and e["skipped"] == "name":

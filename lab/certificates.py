@@ -30,7 +30,8 @@ BROKEN = {
     "bad-signature": "the server's certificate isn't signed by the key of the issuer it names",
     "missing-intermediate": "the server sends its own certificate only",
     "untrusted-root": "the client trusts another root",
-    "wrong-usage": "the server's certificate is for clients only",
+    "wrong-usage": "the server's certificate is for clients only, and it won't send it",
+    "wrong-usage-sent": "the server's certificate is for clients only, and it sends it anyway",
 }
 
 CLIENT = {
@@ -155,7 +156,8 @@ def make_certificates(directory: Path, wanted: Certificates) -> None:
     def host(name: str, served: tuple[str, ...]) -> tuple[bytes, bytes]:
         key = new_key(wanted.key)
         served = ("wrong.example",) if wanted.broken == "wrong-name" else served
-        usage = ExtendedKeyUsageOID.CLIENT_AUTH if wanted.broken == "wrong-usage" else ExtendedKeyUsageOID.SERVER_AUTH
+        for_clients = wanted.broken in ("wrong-usage", "wrong-usage-sent")
+        usage = ExtendedKeyUsageOID.CLIENT_AUTH if for_clients else ExtendedKeyUsageOID.SERVER_AUTH
         own = certificate(name, key, issuer, signer, usage=usage, served=served, broken=wanted.broken)
         return b"".join(c.public_bytes(pem) for c in (own, *chain)), pem_key(key)
 
