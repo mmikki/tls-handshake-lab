@@ -3,11 +3,12 @@
 import datetime
 
 import pytest
-from certificates import Certificates, make_certificates
+from certificates import Certificates
 from conftest import each_version, find, run
 from cryptography import x509
 from messages import messages
 from report import for_the_lab, sequence
+from run import make_certificates
 
 UTC = datetime.UTC
 

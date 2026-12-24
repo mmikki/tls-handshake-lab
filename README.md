@@ -28,7 +28,7 @@ release of it is in [docs/moving-mbedtls.md](docs/moving-mbedtls.md).
 
 ## Try it
 
-On Linux, with Podman and Python's `cryptography`:
+On Linux, with Podman and Python 3:
 
 ```sh
 scripts/start.sh

@@ -8,9 +8,6 @@ ValueError; nothing is guessed.
 
 from __future__ import annotations
 
-from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
-
 VERSIONS = {0x0301: "TLS 1.0", 0x0302: "TLS 1.1", 0x0303: "TLS 1.2", 0x0304: "TLS 1.3"}
 SUITES = {  # those Mbed TLS 4.1.2 offers
     0x00FF: "TLS_EMPTY_RENEGOTIATION_INFO_SCSV",
@@ -103,6 +100,17 @@ class Bytes:
 
     def part(self, length_size: int) -> Bytes:
         return Bytes(self.take(self.number(length_size)))
+
+    def der(self) -> tuple[int, Bytes]:
+        """The next value of a certificate's encoding: its tag, and what is in it."""
+        tag, size = self.number(1), self.number(1)
+        return tag, Bytes(self.take(self.number(size & 0x7F) if size & 0x80 else size))
+
+    def ders(self) -> list[tuple[int, Bytes]]:
+        found = []
+        while self:
+            found.append(self.der())
+        return found
 
     def numbers(self) -> list[int]:
         found = []
@@ -204,21 +212,48 @@ def hello(body: Bytes, message: str) -> dict:
     return fields
 
 
-def key_kind(certificate: x509.Certificate) -> str:
-    key = certificate.public_key()
-    if isinstance(key, rsa.RSAPublicKey):
-        return f"RSA {key.key_size}"
-    if isinstance(key, ec.EllipticCurvePublicKey):
-        return f"ECDSA {key.curve.name}"
-    return type(key).__name__
+COMMON_NAME, ALTERNATIVE_NAMES = bytes.fromhex("550403"), bytes.fromhex("551d11")
+RSA_KEY = bytes.fromhex("2a864886f70d010101")
+CURVES = {bytes.fromhex("2a8648ce3d030107"): "secp256r1", bytes.fromhex("2b81040022"): "secp384r1"}
+DNS_NAME, X509_EXTENSIONS = 0x82, 0xA3  # tags
 
 
-def names(certificate: x509.Certificate) -> str:
-    try:
-        found = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
-    except x509.ExtensionNotFound:
-        return ""
-    return ", ".join(found.value.get_values_for_type(x509.DNSName))
+def x509_name(name: Bytes) -> str:
+    """The common names in a certificate's or a CA's name, which are all that
+    the lab's own have; of others, the bytes."""
+    whole, found = name.data, []
+    for _, part in name.ders():
+        for _, pair in part.ders():
+            (_, kind), (_, value) = pair.ders()
+            found.append(f"CN={value.data.decode()}" if kind.data == COMMON_NAME else "")
+    return ",".join(found) if all(found) else whole.hex()
+
+
+def key_kind(key: Bytes) -> str:
+    (_, algorithm), (_, bits) = key.ders()
+    kind, *more = [value.data for _, value in algorithm.ders()]
+    if kind == RSA_KEY:
+        bits.number(1)  # how many bits of the last byte aren't used: none
+        (_, modulus), _ = bits.der()[1].ders()
+        return f"RSA {int.from_bytes(modulus.data, 'big').bit_length()}"
+    return f"ECDSA {CURVES[more[0]]}" if more and more[0] in CURVES else kind.hex()
+
+
+def alternative_names(extensions: Bytes) -> str:
+    for _, extension in extensions.der()[1].ders():
+        kind, *_, (_, value) = extension.ders()
+        if kind[1].data == ALTERNATIVE_NAMES:
+            return ", ".join(name.data.decode() for tag, name in value.der()[1].ders() if tag == DNS_NAME)
+    return ""
+
+
+def x509_fields(der: bytes) -> dict[str, str]:
+    """What the lab shows of a certificate (RFC 5280, 4.1)."""
+    (_, signed), *_ = Bytes(der).der()[1].ders()
+    # version, serial number, signature, issuer, validity, subject, key, and what is optional
+    _, _, _, (_, issuer), _, (_, subject), (_, key), *more = signed.ders()
+    names = next((alternative_names(value) for tag, value in more if tag == X509_EXTENSIONS), "")
+    return {"subject": x509_name(subject), "issuer": x509_name(issuer), "key": key_kind(key), "names": names}
 
 
 def certificate(body: Bytes, tls13: bool) -> dict:
@@ -226,15 +261,15 @@ def certificate(body: Bytes, tls13: bool) -> dict:
         body.part(1)  # the request's context, empty for a server
     entries, chain = body.part(3), []
     while entries:
-        chain.append(x509.load_der_x509_certificate(entries.part(3).data))
+        chain.append(x509_fields(entries.part(3).data))
         if tls13:
             entries.part(2)
     return {
         "certificates": len(chain),
-        "subjects": ", ".join(c.subject.rfc4514_string() for c in chain),
-        "issuers": ", ".join(c.issuer.rfc4514_string() for c in chain),
-        "keys": ", ".join(key_kind(c) for c in chain),
-        "names": names(chain[0]) if chain else "",
+        "subjects": ", ".join(c["subject"] for c in chain),
+        "issuers": ", ".join(c["issuer"] for c in chain),
+        "keys": ", ".join(c["key"] for c in chain),
+        "names": chain[0]["names"] if chain else "",
     }
 
 

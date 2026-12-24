@@ -96,7 +96,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | RUN-3 | M | A run ends by itself, successfully or with the failure recorded (an alert, a verification error, a timeout), and the containers are removed. Nothing from a run affects the next one. | done: alerts, errors and timeouts are recorded, and the containers are removed (`tests/test_run.py`) |
 | RUN-4 | M | A run can be started from the command line with a scenario file, without the web application, and gives the same records and report. | done: `lab/run.py --setup FILE` (`tests/test_scenario.py`) |
 | RUN-5 | S | A run also saves a packet capture (pcap) and the session's keys in the `SSLKEYLOGFILE` format, so the same run can be opened in Wireshark and decrypted. | done: `capture.pcapng`, with the keys in it, and `keys.log` (`lab/wireshark.py`, `tests/test_wireshark.py`). The TLS records and their times are real; the TCP and IP around them are made up, as capturing them takes a privilege that the containers don't have (SEC-4) |
-| RUN-6 | S | The certificates and keys are made fresh for each run, by a tool in the containers (Mbed TLS's own programs, or Python's `cryptography`), and are written to the run's records. | partial: made for each run, on the host |
+| RUN-6 | S | The certificates and keys are made fresh for each run, by a tool in the containers (Mbed TLS's own programs, or Python's `cryptography`), and are written to the run's records. | done: made for each run in a container of its own, by Python's `cryptography`, and kept in the run's `certs` (`lab/make_certificates.py`, `tests/test_run.py`) |
 
 ### 4.3 The instrumented Mbed TLS
 
@@ -144,7 +144,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | done: it listens on 127.0.0.1, and refuses runs asked for by another site or under another host name (`tests/test_web.py`); the containers have no route outside |
-| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | done: said by the web application, the README and each report, and in the image's name (`tests/test_web.py`, `tests/test_report.py`) |
+| SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | done: said by the web application, the README and each report, and in the image's name (`tests/test_web.py`, `tests/test_report.py`); Podman logs nothing of a run (`tests/test_run.py`) |
 | SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | done: only the lab's own choices are accepted, or for a host, a name, a subject or a date a value in one strict form, and a run checks them again (`tests/test_scenario.py`) |
 | SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | done: rootless, as nobody, with no capabilities and no way to get any, and a read-only file system but for temporary files in memory (`lab/run.py`, `Containerfile`, `tests/test_run.py`) |
 
@@ -152,7 +152,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
-| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | done: `scripts/start.sh`; the host also needs Python's `cryptography` |
+| QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | done: `scripts/start.sh`; the host needs Podman and Python 3, and no library for it (`tests/test_run.py`) |
 | QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | done: half a second, or a little more, on the development computer (measured 2026-12-23), and it works where the computer has no network at all (`tests/test_run.py`) |
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | done: `tests/test_lessons.py` |
 | QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | done: `scripts/try-mbedtls.sh` runs every test on another release, and [a guide](moving-mbedtls.md) says how to move; the format's version is in each run (`docs/events.md`, `tests/test_events.py`) |

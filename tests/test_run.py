@@ -1,11 +1,13 @@
 """The lab's runs, and what Mbed TLS shows of them, in TLS 1.3 and 1.2."""
 
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 import run as runner
-from certificates import KEYS
+from certificates import KEYS, Certificates
 from compare import facts
 from conftest import BOTH, each_version, find, run
 from cryptography import x509
@@ -149,6 +151,53 @@ def test_the_containers_have_no_privileges(monkeypatch):
         assert told["/"] == told["/certs"] == ["ro"]
     rootless = ["podman", "info", "--format", "{{.Host.Security.Rootless}}"]
     assert subprocess.run(rootless, capture_output=True, text=True, check=True).stdout.strip() == "true"
+
+
+def test_the_certificates_are_made_in_a_container_of_their_own(tmp_path, monkeypatch):
+    """RUN-6: as closed as the other two, and with nowhere to write."""
+    asked = []
+
+    def runs(command, **more):
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, '{"ca.crt": "made there"}', "")
+
+    monkeypatch.setattr(runner.subprocess, "run", runs)
+    runner.make_certificates(tmp_path, Certificates())
+    (command,) = asked
+    closed = runner.closed("none")
+    assert command[: len(closed)] == closed and "--volume" not in command
+    assert [p.name for p in tmp_path.iterdir()] == ["ca.crt"] and (tmp_path / "ca.crt").read_text() == "made there"
+
+
+def test_podman_keeps_no_log_of_what_the_programs_print(monkeypatch):
+    """SEC-2: its log can be the system's, where the run's secrets would stay."""
+    stopped, drivers = runner.stopped, []
+
+    def looks(name, asked):
+        form = "{{.HostConfig.LogConfig.Type}}"
+        found = subprocess.run(
+            ["podman", "inspect", "--format", form, name], capture_output=True, text=True, check=True
+        )
+        drivers.append(found.stdout.strip())
+        return stopped(name, asked)
+
+    monkeypatch.setattr(runner, "stopped", looks)
+    _, timeline = run()
+    assert drivers == ["none", "none"] and find(timeline, "tls.secret", "client")  # the lab has them
+
+
+def test_certificates_that_cannot_be_made_are_explained(monkeypatch):
+    monkeypatch.setattr(runner, "IMAGE", "localhost/no-such-image-of-the-lab")
+    with pytest.raises(OSError, match=r"certificates couldn't be made.*no-such-image-of-the-lab"):
+        run()
+
+
+def test_the_host_needs_no_library():
+    """QUA-1: the web application and a run, on a host with only Python and Podman."""
+    lab = Path(runner.__file__).parent
+    code = "import sys; sys.modules['cryptography'] = None; import web, run; run.run({'client_cert': 'good', 'client_auth': 'required'})"
+    done = subprocess.run([sys.executable, "-c", code], cwd=lab, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
 
 
 def test_a_run_needs_no_network():
