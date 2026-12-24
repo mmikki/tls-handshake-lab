@@ -233,3 +233,13 @@ def test_a_server_that_forgets_the_client_is_explained(tls):
     assert said == [False, tls == "1.3"]
     shown = [s["label"] for s in for_the_lab(model)["steps"] if s["group"] == ""]
     assert shown.count("connects again") == 1
+
+
+@each_version
+def test_the_answer_is_told_as_sent_by_the_server_and_read_by_the_client(tls):
+    directory, _ = run(tls=tls)
+    model = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))
+    told = {s["source"]: " ".join(s["about"]["text"]) for s in model["steps"] if s["label"] == "answer"}
+    assert set(told) == {"client", "server"}
+    assert told["server"].startswith("The server has sent its answer")
+    assert told["client"].startswith("The client has decrypted the answer")

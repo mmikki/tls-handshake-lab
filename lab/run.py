@@ -144,6 +144,17 @@ def listen(name: str, records: list[tuple[float, str, bytes]], key: str, log: Pa
                        input=json.dumps(given), text=True, stderr=out, check=False, timeout=2 * TIMEOUT)  # fmt: skip
 
 
+def pose(name: str, server: str, directory: Path, arguments: list[str], log: Path) -> None:
+    """Someone who got the pre-shared key connects as the client (LES-9), with
+    the lab's own client. Of the run's files they get the key, and no other."""
+    leaked = directory / "leaked"
+    leaked.mkdir()
+    (leaked / "client.psk").write_text((directory / "certs" / "client.psk").read_text())
+    with open(log, "w") as out:
+        subprocess.run(container(name, f"container:{server}", leaked, "lab-client", "localhost", PORT, *arguments),
+                       stderr=out, check=False, timeout=2 * TIMEOUT)  # fmt: skip
+
+
 def wait_for(path: Path, text: str, process: subprocess.Popen) -> None:
     deadline = time.monotonic() + TIMEOUT
     while text not in path.read_text() and process.poll() is None and time.monotonic() < deadline:
@@ -221,7 +232,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"], setup["fresh"]),
                     setup["client_auth"] or "no",
                     "/certs/devices.crt",
-                    {"": "none", "yes": "keep", "lost": "lose", "id": "remember", "id-lost": "forget"}[setup["resume"]],
+                    {"": "none", "yes": "keep", "lost": "lose", "id": "remember", "id-lost": "forget"}[setup["resume"]]
+                    if setup["leak"] != "posing"
+                    else "again",
                     "ignore" if setup["broken"] == "wrong-usage-sent" else "mind",
                     "/certs/server.psk" if setup["psk"] else "-",
                     fresh,
@@ -236,13 +249,20 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, setup["tls"],
                                      ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"], setup["fresh"]), *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
                                      "/certs/client.psk" if setup["psk"] else "-", fresh, "early" if setup["early"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+            if setup["leak"] == "posing":
+                # What a client offers is in the clear in its hello, so whoever has the key can offer the same.
+                wait_for(logs["server"], '"lab.reconnect"', server)
+                if '"lab.reconnect"' in logs["server"].read_text():
+                    pose(attacker_name, server_name, directory, [
+                        setup["tls"], "-", names[0], "-", offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"], setup["fresh"]),
+                        "-", "-", "once", "/certs/client.psk", fresh, "-"], logs["attacker"])  # fmt: skip
             if setup["early"] in ("replayed", "once"):
                 # The lab is the path here, and what it saw is what both programs say that they sent.
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
                 if records := first_flight(heard, 2):
                     replay(attacker_name, server_name, records, logs["attacker"])
             server.wait(timeout=2 * TIMEOUT)
-            if setup["leak"]:  # when all is over; the lab is the path here too
+            if setup["leak"] == "later":  # when all is over; the lab is the path here too
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
                 if connections := sent(heard):
                     listen(attacker_name, connections[0], (certs / "client.psk").read_text(), logs["attacker"])
@@ -271,7 +291,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     if setup["psk"]:
         title += f", with a pre-shared key: {CHOICES['psk'].options[setup['psk']]}"
         title += ", without a fresh key exchange" if setup["fresh"] else ""
-        title += ", and the key leaks later" if setup["leak"] else ""
+        title += {"": "", "later": ", and the key leaks later", "posing": ", and someone else gets the key"}[
+            setup["leak"]
+        ]
     elif setup["checks"]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["resume"]:

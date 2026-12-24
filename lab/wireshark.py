@@ -16,12 +16,12 @@ import time
 from pathlib import Path
 
 from keys import connections, dumps
-from messages import ATTACK, ATTACKER
+from messages import ATTACK, ATTACKER, POSING, as_client, posing
 
 CAPTURE, KEYS = "capture.pcapng", "keys.log"
 COMMENT = (
     "Made by tls-handshake-lab. The TLS records are those that the client and the server sent, at the times they sent "
-    "them, and those that an attacker copied, if the run has one. The TCP and IP around them were made up afterwards, with the connection's opening and closing. "
+    "them, and those that an attacker sent, if the run has one. The TCP and IP around them were made up afterwards, with the connection's opening and closing. "
     "The keys are in this file: they were made for this run, and are never used again."
 )
 ADDRESS = bytes([127, 0, 0, 1])
@@ -40,6 +40,9 @@ def sent(timeline: list[dict]) -> list[list[tuple[float, str, bytes]]]:
             found[number] += [
                 (t, program, data) for t, name, data in dumps(events) if name == "output record sent to network"
             ]
+    if posing(timeline):  # on a connection of their own
+        found[POSING - 1] += [(t, ATTACKER, data) for t, name, data in dumps(connections(as_client(timeline), "client")[0])
+                              if name == "output record sent to network"]  # fmt: skip
     copies = [(e["t"], ATTACKER, bytes.fromhex(e["bytes"])) for e in timeline
               if e["event"] == "wire.record" and e["way"] == "sent"]  # fmt: skip
     if copies:

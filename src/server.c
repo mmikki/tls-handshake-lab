@@ -8,7 +8,8 @@
  * without a ticket; keep, for two, where the first gives a ticket for the
  * second; or lose, where the server has another key for its tickets by then.
  * Without tickets, it is remember, where the server keeps a TLS 1.2 session
- * itself, by its ID; or forget, where it has lost it by then.
+ * itself, by its ID; or forget, where it has lost it by then. Or again, where a
+ * second client comes, and nothing goes on from the first.
  * USAGE is mind or ignore: whether the server minds that a certificate of its
  * own isn't for servers. PSK is the file of a key that it shares with a client,
  * to use instead of certificates, or "-", and FRESH is with or without: whether
@@ -358,7 +359,7 @@ int main(int argc, char **argv)
     mbedtls_ssl_cache_init(&sessions);
     if (by_id) {
         mbedtls_ssl_conf_session_cache(&conf, &sessions, on_session_asked, on_session_made);
-    } else if (again) {
+    } else if (again && strcmp(argv[8], "again") != 0) {
         if ((ret = new_ticket_key(&tickets)) != 0) {
             return lab_fail("ticket key", ret);
         }

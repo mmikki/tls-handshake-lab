@@ -38,19 +38,35 @@ SKIPS = (
 TOO_MUCH, TAKEN = "EarlyData: Too much early data received", "Received early data"
 
 # The third connection to the server, if there is one, is from someone who
-# sends a copy of the client's early data (lab/attacker.py).
-ATTACKER, ATTACK = "attacker", 3
+# sends a copy of the client's early data (lab/attacker.py). An attacker with
+# the client's own key comes on the second: they run the lab's client.
+ATTACKER, ATTACK, POSING = "attacker", 3, 2
 PEERS = {"client": "server", "server": "client", ATTACKER: "server"}
 
 _DUMP = re.compile(r"dumping '(.*)' \((\d+) bytes\)$")
 _HEX = re.compile(r"[0-9a-f]{4}:  ((?:[0-9a-f]{2} )+)")
 
 
+def posing(timeline: Iterable[dict]) -> bool:
+    """Whether the run has an attacker who does TLS as the client, with its key."""
+    return any((e["program"], e["event"]) == (ATTACKER, "lab.psk") for e in timeline)
+
+
+def as_client(timeline: Iterable[dict]) -> list[dict]:
+    """What such an attacker's program said, as the client's: it is the same program."""
+    return [{**e, "program": "client"} for e in timeline if e["program"] == ATTACKER]
+
+
+def as_attacker(found: list[dict]) -> list[dict]:
+    """What was made of that, as the attacker's again, on their connection."""
+    return [{**x, "program": ATTACKER, "connection": x["connection"] + POSING - 1} for x in found]
+
+
 class Reader:
     """Reads one program's debug lines as they come, and gives its messages."""
 
-    def __init__(self, program: str):
-        self.program = program
+    def __init__(self, program: str, attack: int = ATTACK):
+        self.program, self.attack = program, attack
         self.connection = ATTACK - 1 if program == ATTACKER else 0
         self.found: list[dict] = []
         self._connect()
@@ -197,7 +213,7 @@ class Reader:
             self.identities = fields.get("identities", [])
             if self.retried:
                 fields["after_retry"] = True
-        peer = ATTACKER if (self.program, self.connection) == ("server", ATTACK) else PEERS[self.program]
+        peer = ATTACKER if (self.program, self.connection) == ("server", self.attack) else PEERS[self.program]
         self.last = {"t": t, "program": self.program, "connection": self.connection, "peer": peer, "way": way,
                      "message": name, "encrypted": encrypted, "bytes": data, "fields": fields}  # fmt: skip
         self.found.append(self.last)
@@ -205,6 +221,10 @@ class Reader:
 
 def messages(events: Iterable[dict], program: str) -> list[dict]:
     """What `program` sent and received, in its own order."""
-    reader = Reader(program)
+    events = list(events)
+    posed = posing(events)
+    if posed and program == ATTACKER:
+        return as_attacker(messages(as_client(events), "client"))
+    reader = Reader(program, POSING if posed else ATTACK)
     found = [m for e in events if e["program"] == program for m in reader.feed(e)]
     return found + reader.finish()
