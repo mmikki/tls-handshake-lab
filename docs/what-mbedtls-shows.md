@@ -114,6 +114,9 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   check for this (`ssl_pick_cert`) compares numbers of two different kinds,
   and seems never to apply.
 
+- **What the server remembers of a TLS 1.2 session** has the client's
+  certificate, so after resuming by the session's ID it still knows the client,
+  as with a TLS 1.2 ticket. It doesn't have the name of a pre-shared key.
 - **A pre-shared key narrows the ciphers.** In TLS 1.3 it goes with one hash,
   SHA-256 unless both sides agreed on another (RFC 8446, 4.2.11), so
   AES-256-GCM, which goes with SHA-384, can't be used. The RFC says that a

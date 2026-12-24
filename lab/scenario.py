@@ -170,12 +170,14 @@ BOTH = {
     ),
     "resume": Choice(
         "Connect again",
-        "The server gives the client a ticket. With it, the next connection can go on from this one, without "
-        "certificates or signatures: less to send, and less to compute.",
+        "The server gives the client a ticket, or remembers the session itself. So the next connection can go on from "
+        "this one, without certificates or signatures: less to send, and less to compute.",
         {
             "": "no, one connection only",
             "yes": "a second time, with the ticket from the first",
             "lost": "the same, but the server has lost the key to its tickets",
+            "id": "a second time, with the session's ID, which the server remembers (TLS 1.2 only)",
+            "id-lost": "the same, but the server has forgotten the session",
         },
     ),
 }
@@ -219,6 +221,8 @@ PRESETS = [
      {"resume": "yes"}),
     ("A ticket nobody can open", "The server was started again and has a new key, so they do the whole handshake over.",
      {"resume": "lost"}),
+    ("The server remembers", "TLS 1.2 without a ticket: the client shows the session's ID, and the server looks it up.",
+     {"tls": "1.2", "resume": "id"}),
     ("Who was that client again?", "Mutual TLS, and a ticket. After it, this server no longer knows the client.",
      {"client_auth": "required", "client_cert": "good", "resume": "yes"}),
     ("A key instead of certificates", "Both have the same key from before. It proves who they are, and nobody signs.",

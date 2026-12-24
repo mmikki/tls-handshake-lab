@@ -7,6 +7,8 @@
  * one of CLIENT_CA must have issued. TICKETS is none, for one connection
  * without a ticket; keep, for two, where the first gives a ticket for the
  * second; or lose, where the server has another key for its tickets by then.
+ * Without tickets, it is remember, where the server keeps a TLS 1.2 session
+ * itself, by its ID; or forget, where it has lost it by then.
  * USAGE is mind or ignore: whether the server minds that a certificate of its
  * own isn't for servers. PSK is the file of a key that it shares with a client,
  * to use instead of certificates, or "-". */
@@ -19,6 +21,7 @@
 
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/ssl_cache.h>
 #include <mbedtls/ssl_ticket.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
@@ -90,6 +93,34 @@ static int new_ticket_key(mbedtls_ssl_ticket_context *tickets)
     mbedtls_ssl_ticket_free(tickets);
     mbedtls_ssl_ticket_init(tickets);
     return mbedtls_ssl_ticket_setup(tickets, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256, 3600);
+}
+
+/* The sessions that the server remembers, by their IDs. TLS 1.3 has none. */
+static mbedtls_ssl_cache_context sessions;
+
+static void session_event(const unsigned char *id, size_t len, const char *result)
+{
+    char hex[2 * 32 + 1] = "";
+    for (size_t i = 0; i < len && i < 32; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", id[i]);
+    }
+    lab_event("tls.session", "id", hex, "result", result, NULL);
+}
+
+static int on_session_asked(void *ctx, const unsigned char *id, size_t len, mbedtls_ssl_session *session)
+{
+    int ret = mbedtls_ssl_cache_get(ctx, id, len, session);
+    session_event(id, len, ret == 0 ? "known" : "unknown");
+    return ret;
+}
+
+static int on_session_made(void *ctx, const unsigned char *id, size_t len, const mbedtls_ssl_session *session)
+{
+    int ret = mbedtls_ssl_cache_set(ctx, id, len, session);
+    if (ret == 0) {
+        session_event(id, len, "kept");
+    }
+    return ret;
 }
 
 /* One connection: takes it, shakes hands and answers. */
@@ -214,7 +245,11 @@ int main(int argc, char **argv)
     mbedtls_ssl_ticket_context tickets;
     mbedtls_ssl_ticket_init(&tickets);
     int again = strcmp(argv[8], "none") != 0;
-    if (again) {
+    int by_id = strcmp(argv[8], "remember") == 0 || strcmp(argv[8], "forget") == 0;
+    mbedtls_ssl_cache_init(&sessions);
+    if (by_id) {
+        mbedtls_ssl_conf_session_cache(&conf, &sessions, on_session_asked, on_session_made);
+    } else if (again) {
         if ((ret = new_ticket_key(&tickets)) != 0) {
             return lab_fail("ticket key", ret);
         }
@@ -235,6 +270,11 @@ int main(int argc, char **argv)
                 return lab_fail("ticket key", ret);
             }
             lab_event("lab.ticket_key", NULL);
+        }
+        if (strcmp(argv[8], "forget") == 0 && strcmp(argv[2], "1.2") == 0) { /* TLS 1.3 had none */
+            mbedtls_ssl_cache_free(&sessions);
+            mbedtls_ssl_cache_init(&sessions);
+            lab_event("lab.forgot", NULL);
         }
         if ((ret = answer_one(&listener, &conf)) != 0) {
             return ret;

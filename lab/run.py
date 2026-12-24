@@ -10,6 +10,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --sni none                         # the client doesn't say which host it wants
     python3 lab/run.py --broken wrong-name --checks no-name
     python3 lab/run.py --psk same                         # a key that both have, and no certificates
+    python3 lab/run.py --tls 1.2 --resume id              # the server remembers the session, without a ticket
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
 Each run gets its own directory under runs/, with its certificates and keys, the
@@ -141,7 +142,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"]),
                     setup["client_auth"] or "no",
                     "/certs/devices.crt",
-                    {"": "none", "yes": "keep", "lost": "lose"}[setup["resume"]],
+                    {"": "none", "yes": "keep", "lost": "lose", "id": "remember", "id-lost": "forget"}[setup["resume"]],
                     "ignore" if setup["broken"] == "wrong-usage-sent" else "mind",
                     "/certs/server.psk" if setup["psk"] else "-",
                     *hosts,
@@ -151,7 +152,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             wait_for(logs["server"], '"lab.listening"', server)
             asked["client"] = time.monotonic()
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
-                                     ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"]), *own, "again" if setup["resume"] else "once",
+                                     ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"]), *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
                                      "/certs/client.psk" if setup["psk"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
         late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items()}

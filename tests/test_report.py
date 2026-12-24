@@ -75,6 +75,8 @@ STORY = (
     "lab.psk",
     "lab.reconnect",
     "lab.ticket_key",
+    "lab.forgot",
+    "tls.session",
     "tls.connected",
     "app.request",
     "app.answer",
@@ -91,13 +93,13 @@ def runs():
         yield pytest.param({"tls": tls, "server_groups": "secp256r1"}, id=f"{tls}-other-group")
         yield pytest.param({"tls": tls, "ciphers": "aes128", "server_ciphers": "chacha20"}, id=f"{tls}-no-cipher")
         yield pytest.param({"tls": tls, "groups": "secp256r1", "server_groups": "secp384r1"}, id=f"{tls}-no-group")
-        for resume in ("yes", "lost"):
+        for resume in ("yes", "lost", "id", "id-lost"):
             choices = {"tls": tls, "resume": resume, "client_auth": "required", "client_cert": "good"}
             yield pytest.param(choices, id=f"{tls}-ticket-{resume}")
         yield pytest.param({"tls": tls, "sni": "none"}, id=f"{tls}-no-sni")
         for psk in ("same", "other-key", "unknown"):
             yield pytest.param({"tls": tls, "psk": psk}, id=f"{tls}-key-{psk}")
-        for resume in ("yes", "lost"):
+        for resume in ("yes", "lost", "id", "id-lost"):
             yield pytest.param({"tls": tls, "psk": "same", "resume": resume}, id=f"{tls}-key-ticket-{resume}")
         yield pytest.param({"tls": tls, "trusts": "intermediate"}, id=f"{tls}-trusts-intermediate")
         for checks in ("no-name", "nothing"):

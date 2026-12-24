@@ -50,6 +50,7 @@ python3 lab/run.py --server-groups secp256r1          # the client guesses wrong
 python3 lab/run.py --sni none                         # the client doesn't say which host it wants
 python3 lab/run.py --broken wrong-name --checks no-name  # and doesn't notice that it got another's
 python3 lab/run.py --resume yes                       # connects again with a ticket, without certificates
+python3 lab/run.py --tls 1.2 --resume id              # the server remembers the session, without a ticket
 python3 lab/run.py --psk same                         # a key that both have beforehand, and no certificates
 python3 lab/run.py --setup my-setup.json              # one saved from the web application
 python3 lab/run.py --broken missing-intermediate      # a certificate refused; --help lists them

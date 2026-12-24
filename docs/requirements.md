@@ -82,10 +82,10 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | CFG-3 | M | **Broken certificates on purpose:** expired, not yet valid, the wrong name, an untrusted root, a missing intermediate, the wrong key usage (a client certificate on the server), and a signature that doesn't verify. Each is one choice, not a manual edit. | done: each is a choice in the web application and on the command line, and a wrong usage is two: the server won't send it, or does (`tests/test_run.py`) |
 | CFG-4 | M | **The server:** the TLS versions, cipher suites and groups it accepts; the certificates it holds, each for the names it serves (SNI); the ALPN protocols it speaks, in its order of preference; whether it asks for a client certificate, and which CAs it trusts for one. | partial: the TLS version, the ciphers, the groups, the ALPN order, whether it asks for a client certificate, and which CAs it trusts for one; not other hosts |
 | CFG-5 | M | **The client:** the TLS versions, cipher suites and groups it offers; the CAs it trusts; the SNI it sends, or none; the ALPN protocols it offers; its client certificate, if any; and whether it checks the server's name. | partial: all of it but offering several TLS versions at once (`lab/scenario.py`, `tests/test_run.py`) |
-| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | done: twenty-three (`lab/scenario.py`, `tests/test_lessons.py`) |
+| CFG-6 | M | **Presets** for the lessons in section 4.5, which the learner can start from and change. | done: twenty-four (`lab/scenario.py`, `tests/test_lessons.py`) |
 | CFG-7 | M | A scenario is saved as one readable file (YAML or JSON) that can be shared, put in git, and run without the web application (RUN-4). | done: JSON, checked against the lab's choices (`lab/scenario.py`, `tests/test_scenario.py`) |
 | CFG-8 | S | The web application warns about a setup that can't work before running it, such as no cipher suite in common, but still lets the learner run it to see the failure. | done: the page gives each reason above the button, and runs the setup once it has (`lab/forecast.py`, `tests/test_forecast.py`, `tests/test_web.py`). A mistake chosen for the server's certificate gets no warning, as the choice says itself that it fails |
-| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | partial: HelloRetryRequest, resumption with a ticket, and a pre-shared key with a fresh key exchange (`tests/test_run.py`, `tests/test_resumption.py`, `tests/test_psk.py`); not session IDs |
+| CFG-9 | C | Session resumption (tickets in 1.3, session IDs and tickets in 1.2), HelloRetryRequest (the client's first key share in a group the server doesn't take), and a pre-shared key instead of certificates. | done: HelloRetryRequest, resumption with a ticket or a session ID, and a pre-shared key with a fresh key exchange (`tests/test_run.py`, `tests/test_resumption.py`, `tests/test_psk.py`) |
 
 ### 4.2 Running it (the containers)
 
@@ -137,7 +137,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | done: five lessons on the page, two of them with a client that doesn't check, and the rest as choices (`tests/test_run.py`, `tests/test_lessons.py`) |
 | LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | done: two lessons on the page, and the untrusted one as a choice (`tests/test_run.py`) |
 | LES-6 | S | **TLS 1.2 and TLS 1.3 compared:** the same setup in both, side by side (VIS-6). | done: a button on the page (`tests/test_web.py`) |
-| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | done: six lessons on the page (`tests/test_lessons.py`) |
+| LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | done: seven lessons on the page (`tests/test_lessons.py`) |
 
 ## 5. Security
 
