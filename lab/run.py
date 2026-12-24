@@ -30,9 +30,10 @@ import secrets
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
-from certificates import BROKEN, Certificates, make_certificates
+from certificates import BROKEN, Certificates
 from messages import messages
 from report import write_report
 from scenario import (
@@ -63,12 +64,30 @@ TIMEOUT = 20
 EARLY = 0.3
 
 
-def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
+def closed(network: str) -> list[str]:
+    """How every container of a run starts (SEC-4)."""
     # Never pulled: a run needs no network (QUA-2), and uses only the image that was built here.
-    return ["podman", "run", "--pull", "never", "--init", "--timeout", str(TIMEOUT), "--name", name,
-            "--network", network, "--cap-drop", "all",
-            "--security-opt", "no-new-privileges", "--read-only", "--volume", f"{certs}:/certs:ro,Z",
-            IMAGE, *command]  # fmt: skip
+    # No log: Podman's own can be the system's, and what the programs print has keys and secrets in it (SEC-2).
+    return ["podman", "run", "--pull", "never", "--init", "--timeout", str(TIMEOUT), "--network", network,
+            "--cap-drop", "all", "--security-opt", "no-new-privileges", "--read-only", "--log-driver", "none"]  # fmt: skip
+
+
+def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
+    return [*closed(network), "--name", name, "--volume", f"{certs}:/certs:ro,Z", IMAGE, *command]
+
+
+def make_certificates(directory: Path, wanted: Certificates) -> None:
+    """Writes a run's certificates and keys, made in a container of their own
+    (RUN-6). They come on its standard output, so it can write nowhere."""
+    command = [*closed("none"), "--rm", "--interactive",
+               IMAGE, "python3", "/lab/make_certificates.py"]  # fmt: skip
+    made = subprocess.run(command, input=json.dumps(asdict(wanted)), capture_output=True, text=True, check=False)
+    if made.returncode != 0:
+        raise OSError(f"The certificates couldn't be made. {made.stderr.strip()}")
+    for name, text in json.loads(made.stdout).items():
+        path = directory / name
+        path.write_text(text)
+        path.chmod(0o644)  # the containers' own user reads it, the keys too: they are thrown away
 
 
 def numbers(ciphers: str, groups: str, psk: str) -> tuple[str, str]:

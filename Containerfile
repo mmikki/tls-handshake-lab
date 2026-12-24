@@ -34,5 +34,8 @@ RUN mkdir /out && for p in client server; do \
     done
 
 FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3-cryptography && rm -rf /var/lib/apt/lists/*
 COPY --from=programs /out/ /usr/local/bin/
+# What makes each run's certificates (RUN-6).
+COPY lab/certificates.py lab/make_certificates.py /lab/
 USER nobody

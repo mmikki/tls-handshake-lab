@@ -1,6 +1,6 @@
 #!/bin/sh
 # The lab's checks, the same here and in CI. Run on the host, with Podman
-# and Python's cryptography.
+# and Python's cryptography, which only the tests need.
 #   scripts/check.sh            all steps, at the same time
 #   scripts/check.sh lint       only this
 #   lint      ruff, for style and format

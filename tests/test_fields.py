@@ -4,9 +4,13 @@ damaged bytes."""
 import re
 
 import pytest
+from certificates import Certificates
 from conftest import BOTH, each_version, find, run
-from fields import GROUPS, SUITES, decode
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
+from fields import GROUPS, SUITES, decode, x509_fields
 from messages import Reader, messages
+from run import make_certificates
 
 
 @pytest.fixture(scope="module", params=["1.3", "1.2"])
@@ -83,6 +87,33 @@ def test_the_certificate_message_holds_the_chain(handshake):
     assert sent["certificates"] == 2
     assert sent["subjects"] == "CN=api.example, CN=Lab Intermediate"
     assert sent["issuers"] == "CN=Lab Intermediate, CN=Lab Root"
+
+
+@pytest.mark.parametrize("given", [
+    {}, {"key": "p384", "names": "wildcard", "key_usage": "both"}, {"key": "rsa2048", "names": "both", "usage": "any"},
+    {"key": "rsa3072", "names": "subject", "usage": "none"}, {"ca_key": "p384", "intermediates": "2", "ca_usage": "sign"},
+    {"ca_key": "rsa2048", "intermediates": "0", "subject": "My *.Own_Server-1", "root_subject": "My Root"},
+], ids=str)  # fmt: skip
+def test_a_certificate_is_read_as_another_library_reads_it(tmp_path, given):
+    """The lab's own reader (lab/fields.py) against Python's `cryptography`."""
+    given = {"client": "good", "client_names": "a.example,*.b.example"} | given
+    make_certificates(tmp_path, Certificates(**given | {"intermediates": int(given.get("intermediates", 1))}))
+    seen = 0
+    for path in tmp_path.glob("*.crt"):
+        for made in x509.load_pem_x509_certificates(path.read_bytes()):
+            key = made.public_key()
+            try:
+                names = made.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            except x509.ExtensionNotFound:
+                names = None
+            assert x509_fields(made.public_bytes(Encoding.DER)) == {
+                "subject": made.subject.rfc4514_string(),
+                "issuer": made.issuer.rfc4514_string(),
+                "key": f"ECDSA {key.curve.name}" if hasattr(key, "curve") else f"RSA {key.key_size}",
+                "names": ", ".join(names.get_values_for_type(x509.DNSName)) if names else "",
+            }
+            seen += 1
+    assert seen >= 5
 
 
 def test_a_message_cut_short_or_too_long_is_refused(handshake):

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepares the lab, on a host with Podman and Python's cryptography: builds
+# Prepares the lab, on a host with Podman and Python: builds
 # the image, and puts the Python tools in build/tools. Nothing is installed
 # on the host. Quick when nothing has changed.
 #   scripts/setup.sh          both
