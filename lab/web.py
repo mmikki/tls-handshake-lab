@@ -101,8 +101,13 @@ def query(setup: dict[str, str], against: str = "", both: bool = False) -> str:
 
 
 def versions(setup: dict[str, str], both: bool) -> list[dict[str, str]]:
-    """The setups to run: this one, or it in both versions of TLS."""
-    return [setup | {"tls": version} for version in ("1.2", "1.3")] if both else [setup]
+    """The setups to run: this one, or it in both versions of TLS, with a
+    server that takes both."""
+    return (
+        [setup | {"tls": version, "server_tls": DEFAULTS["server_tls"]} for version in ("1.2", "1.3")]
+        if both
+        else [setup]
+    )
 
 
 def foreseen(setup: dict[str, str], both: bool) -> dict[str, str]:

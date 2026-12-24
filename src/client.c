@@ -1,6 +1,6 @@
 /* The lab's client: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK
+ *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK
  * The server's certificate must come from CA and be for NAME. CRT and KEY are
  * the client's own, for a server that asks. "-" is for none: no check at all
  * without a CA, no check of the name, no SNI, no certificate of its own.
@@ -84,7 +84,7 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
 int main(int argc, char **argv)
 {
     if (argc != 14) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK\n", argv[0]);
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);

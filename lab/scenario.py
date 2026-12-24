@@ -47,7 +47,15 @@ def groups(*values: str) -> dict[str, str]:
 NO_SNI, UNSAID = "none", "api.example"
 NO_ALPN = "none"
 
+VERSIONS = {"1.3": "TLS 1.3 only", "1.2": "TLS 1.2 only", "1.3,1.2": "TLS 1.3, or 1.2"}
+
 CLIENT = {
+    "tls": Choice(
+        "TLS versions it offers",
+        "TLS 1.3 needs one round trip less than 1.2, and encrypts the certificate. Most clients offer both, for servers "
+        "that have only the older one.",
+        VERSIONS,
+    ),
     "sni": Choice(
         "Host name (SNI)",
         "The host the client asks for, in its first message. The server picks the certificate by it.",
@@ -96,6 +104,11 @@ CLIENT = {
     ),
 }  # fmt: skip
 SERVER = {
+    "server_tls": Choice(
+        "TLS versions it takes",
+        "It takes the newest that the client offers too. With none in common, the handshake fails.",
+        {v: VERSIONS[v] for v in ("1.3,1.2", "1.3", "1.2")},
+    ),
     "server_alpn": Choice(
         "Protocols it speaks (ALPN)",
         "The server takes the first of its own that the client offers too: its order decides, not the client's.",
@@ -163,11 +176,6 @@ BOTH = {
             "unknown": "the server has none for this client",
         },
     ),
-    "tls": Choice(
-        "TLS version",
-        "TLS 1.3 needs one round trip less than 1.2, and encrypts the certificate.",
-        {"1.3": "TLS 1.3", "1.2": "TLS 1.2"},
-    ),
     "resume": Choice(
         "Connect again",
         "The server gives the client a ticket, or remembers the session itself. So the next connection can go on from "
@@ -229,6 +237,10 @@ PRESETS = [
      {"psk": "same"}),
     ("The right name, the wrong key", "The client says it is device-1, but its key isn't the one the server has for it.",
      {"psk": "other-key"}),
+    ("An older server", "The client offers TLS 1.3 and 1.2. The server has only 1.2, so that is what they speak.",
+     {"tls": "1.3,1.2", "server_tls": "1.2"}),
+    ("No version in common", "The client has only TLS 1.2, and the server no longer takes it: it refuses at once.",
+     {"tls": "1.2", "server_tls": "1.3"}),
     ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
      {"tls": "1.2"}),
 ]  # fmt: skip
@@ -256,6 +268,11 @@ def checked(given: dict) -> dict[str, str]:
         what = "make a mistake in" if setup["broken"] else "ask the client for"
         raise ValueError(f"With a pre-shared key there is no certificate to {what}: choose one or the other.")
     return setup
+
+
+def agreed(setup: dict[str, str]) -> str | None:
+    """The version of TLS that the two sides will speak: the newest that both have."""
+    return max(set(setup["tls"].split(",")) & set(setup["server_tls"].split(",")), default=None)
 
 
 def dump(setup: dict[str, str]) -> str:

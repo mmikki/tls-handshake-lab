@@ -50,6 +50,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
         "Bytes of handshake messages": f"{size['client']} from the client, {size['server']} from the server",
         "Certificates the client checked": str(checked),
         "What anyone on the path can read": ", ".join(clear) or "nothing",
+        "TLS version": hello.get("version", NOT_REACHED),
         "Cipher suite": hello.get("cipher_suite", NOT_REACHED),
         "Application protocol": (connected["alpn"] or "none") if connected else NOT_REACHED,
     }  # fmt: skip

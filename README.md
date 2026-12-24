@@ -14,7 +14,7 @@ certificate check and each derived key, explained, with links to the RFCs.
 hello world, and the run is drawn as a sequence diagram. Click a step to read
 what it does and why, with links to the RFCs. The keys are there too, and on
 request each secret that they come from. In the web application you
-choose the host name, the protocols, the TLS version, the ciphers and key
+choose the host name, the protocols, the TLS versions of each side, the ciphers and key
 exchange, the certificates of both sides, with a mistake if you like, and what
 each side checks and whom it trusts, or a key that both have beforehand
 instead of certificates. If the choices don't fit together, the page
@@ -44,6 +44,7 @@ python3 lab/run.py --sni shop.example --alpn hello/1  # another certificate, ano
 python3 lab/run.py --sni other.example                # a name the server doesn't have
 python3 lab/run.py --alpn hello/9                     # no protocol in common
 python3 lab/run.py --tls 1.2                          # the older handshake
+python3 lab/run.py --tls 1.3,1.2 --server-tls 1.2     # the client offers both, and the server has only the older
 python3 lab/run.py --key rsa2048 --names wildcard     # another kind of certificate
 python3 lab/run.py --client-auth required --client-cert good  # the client proves itself too
 python3 lab/run.py --server-groups secp256r1          # the client guesses wrong

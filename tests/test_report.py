@@ -85,6 +85,8 @@ STORY = (
 
 
 def runs():
+    for client, server in (("1.3,1.2", "1.3,1.2"), ("1.3,1.2", "1.2"), ("1.3", "1.2"), ("1.2", "1.3")):
+        yield pytest.param({"tls": client, "server_tls": server}, id=f"{client}-to-{server}")
     for tls in ("1.3", "1.2"):
         yield pytest.param({"tls": tls}, id=tls)
         yield pytest.param({"tls": tls, "sni": "other.example"}, id=f"{tls}-unknown-name")
@@ -131,7 +133,9 @@ def test_every_step_of_the_story_is_explained(choices):
             assert link["url"].startswith("https://www.rfc-editor.org/rfc/rfc")
     if choices["tls"] == "1.2":
         linked = {link["title"] for step in drawn for link in step["about"]["links"]}
-        assert not any(title.startswith("RFC 8446") for title in linked), linked
+        # Only TLS 1.3's RFC says what its servers do with a client that is older.
+        older = {"RFC 8446, 4.1.3: Server Hello", "RFC 8446, D.2: Negotiating with an Older Client"}
+        assert not any(title.startswith("RFC 8446") for title in linked - older), linked
 
 
 MUTUAL = {"client_auth": "required", "client_cert": "good"}
