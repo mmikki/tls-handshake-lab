@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from causes import causes
-from messages import ATTACK, messages
+from messages import ATTACK, ATTACKER, POSING, messages, posing
 from scenario import CHOICES, load
 
 FORMAT = 1  # of the events, as docs/events.md says; src/lab.h has it too
@@ -21,9 +21,9 @@ def worked(timeline: list[dict]) -> bool:
 
 
 def before_the_attack(timeline: list[dict]) -> list[dict]:
-    """The run without what the server does with an attacker, who can't finish a handshake."""
+    """The run without what the server does with an attacker, who comes on its last connection."""
     turns = [i for i, e in enumerate(timeline) if (e["program"], e["event"]) == ("server", "lab.reconnect")]
-    if len(turns) < ATTACK - 1:
+    if len(turns) < (POSING if posing(timeline) else ATTACK) - 1:
         return timeline
     return [e for i, e in enumerate(timeline) if i < turns[-1] or e["program"] == "client"]
 
@@ -45,11 +45,15 @@ def orders(timeline: list[dict]) -> str:
 
 
 def leaked(timeline: list[dict]) -> str:
-    """What someone could read who recorded the connection, and got the pre-shared key later."""
+    """What someone could do who got the pre-shared key."""
+    if posing(timeline):
+        done = any((e["program"], e["event"]) == (ATTACKER, "app.answer") for e in timeline)
+        return "posing as the client" if done else "nothing"
     if not any(e["event"] == "lab.leaked" for e in timeline):
         return "no key leaked"
     opened = {"client": "the request", "server": "the answer"}
-    return " and ".join(opened[e["sender"]] for e in timeline if e["event"] == "wire.opened") or "nothing"
+    read = " and ".join(opened[e["sender"]] for e in timeline if e["event"] == "wire.opened")
+    return f"reading {read}" if read else "nothing"
 
 
 def facts(timeline: list[dict]) -> dict[str, str]:
@@ -91,7 +95,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
         "Bytes of handshake messages": f"{size['client']} from the client, {size['server']} from the server",
         "Certificates the client checked": str(checked),
         "What anyone on the path can read": ", ".join(clear) or "nothing",
-        "What the leaked key opened": leaked(whole),
+        "What the leaked key was good for": leaked(whole),
         "TLS version": hello.get("version", NOT_REACHED),
         "Cipher suite": hello.get("cipher_suite", NOT_REACHED),
         "Application protocol": (connected["alpn"] or "none") if connected else NOT_REACHED,

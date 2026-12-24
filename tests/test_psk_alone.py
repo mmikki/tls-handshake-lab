@@ -19,7 +19,7 @@ from test_keys import expand, prf, transcript
 
 ALONE = {"psk": "same", "fresh": "none"}
 LEAKS = {"psk": "same", "leak": "later"}
-OPENED = "What the leaked key opened"
+OPENED = "What the leaked key was good for"
 
 
 def told(timeline, connection=1):
@@ -151,7 +151,7 @@ def test_without_fresh_keys_a_leaked_key_opens_the_recording(tls, choices):
     said = [(e["sender"], e["text"]) for e in find(timeline, "wire.opened", "attacker")]
     assert said == [("client", "hello?"), ("server", find(timeline, "app.answer", "client")[0]["text"])]
     assert not find(timeline, "wire.sealed", "attacker") and worked(timeline)
-    assert facts(timeline)[OPENED] == "the request and the answer"
+    assert facts(timeline)[OPENED] == "reading the request and the answer"
     shown = {s["label"]: s for s in steps(directory)["steps"] if s["source"] == "attacker"}
     assert shown["reads the request"]["detail"] == "hello?" and shown["reads the request"]["style"] == "rejected"
 

@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **A leaked key in someone else's hands:** a lesson, and an option for setups of
+  your own. An attacker with the client's pre-shared key connects as the client,
+  and the server can't tell. A fresh key exchange doesn't help against that.
+- **Corrected:** the server's "answer" step was explained as if it were the
+  client's. It now says that the server has sent its answer.
+
 ## [0.2.0] - 2026-12-24
 
 Two things that go wrong only later: a request that is sent again, and a key

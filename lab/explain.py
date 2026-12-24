@@ -455,6 +455,9 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
     return about(text, (5246, "7.2.1" if closing else "7.2.2"))
 
 
+POSES = "This is the attacker, who runs an ordinary TLS client with the leaked key. What is said of the client here goes for them."
+
+
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
     """`f` holds the message's fields."""
     if sender == "attacker" and (told := from_the_attacker(name, tls13)):
@@ -1080,6 +1083,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "meant, and that one takes the message for its own protocol. Mbed TLS would go on: the lab's program decides this.",
             (7301, "3.2"), (9325, "3.8"),
         )  # fmt: skip
+    if kind == "lab.psk" and e["program"] == "attacker":
+        return about(
+            f"Someone else has got hold of the key for {e['identity']}: from a device that was stolen or thrown away, from a backup, or from "
+            "the server. In the lab they get nothing else. They need nothing else: what a client offers, anyone can read "
+            "in its hello.", (8446, "2.2") if tls13 else (4279, "2"),
+        )  # fmt: skip
     if kind == "lab.psk":
         return about(
             f"The {e['program']} was given this key beforehand, and it is for {e['identity']}. Whoever has it can pose as either "
@@ -1098,6 +1107,18 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             else f"The client says that it is {e['identity']}, and the server has no key by that name."
         )
         return about(text, (8446, "4.2.11") if tls13 else (4279, "2"))
+    if kind == "tls.connected" and e.get("attacked") == "posing":
+        return about(
+            f"For the server, the handshake is done, with {e['cipher_suite']}, and all is well. It checked that the client has the key, "
+            "and this one has. TLS shows who has a key, not who should have it, so nothing here tells the server that this is someone else."
+            "\n\nA fresh key exchange makes no difference: it keeps old connections closed, not new ones. What helps is to stop "
+            "taking the key, as soon as someone knows that it leaked, and to give each device one of its own, so that only that one "
+            "must be replaced.", (8446, "2.2") if tls13 else (4279, "2"),
+        )  # fmt: skip
+    if kind == "app.answer" and e.get("attacked") == "posing":
+        return about(
+            "The server answers the attacker as it answered the device. Whatever that client may do or read, they now can too."
+        )
     if kind == "tls.connected":
         protocol = f", and they will speak {e['alpn']}" if e["alpn"] else ""
         text = f"For this side, the handshake is done: {e['version']} with {e['cipher_suite']}{protocol}."
@@ -1137,6 +1158,10 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
     if kind == "app.request":
         return about(
             "The server has decrypted the request, and answers it in the protocol ALPN chose, or hello/1 without ALPN."
+        )
+    if kind == "app.answer" and e["program"] == "server":
+        return about(
+            "The server has sent its answer, encrypted. It has nothing more to say, so it closes its side next."
         )
     if kind == "app.answer":
         return about("The client has decrypted the answer. The transaction is done, and what's left is to close it.")

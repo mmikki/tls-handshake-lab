@@ -19,7 +19,7 @@ from causes import causes, unread
 from choices import choices
 from compare import failures, worked
 from keys import keys
-from messages import ATTACK, ATTACKER, PEERS, messages
+from messages import ATTACK, ATTACKER, PEERS, POSING, messages, posing
 from records import records
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -166,6 +166,10 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
     if kind == "tls.no_alpn":
         return "no protocol named", "it takes no client without ALPN", False
+    if kind == "lab.psk" and e["program"] == ATTACKER:
+        return f"got the key for {e['identity']}", f"{e['key'][:16]}\u2026", True
+    if kind == "app.answer" and e["program"] == ATTACKER:
+        return "gets the answer", e["text"], False
     if kind == "lab.psk":
         return f"has a key for {e['identity']}", f"{e['key'][:16]}\u2026", True
     if kind == "tls.choice":
@@ -204,6 +208,8 @@ def for_the_lab(model: dict) -> dict:
     """The harness's diagram, in the lab's words, and with the lab's groups."""
     got_it = any(s["record"]["attributes"].get("event") == "lab.leaked" for s in model["steps"])
     on_the_path = "on the path, and gets the key later" if got_it else "on the path, without keys"
+    if any((s["source"], s["record"]["attributes"].get("event")) == (ATTACKER, "lab.psk") for s in model["steps"]):
+        on_the_path = "with the client's key"
     for participant in model["participants"]:
         participant["role"] = on_the_path if participant["id"] == ATTACKER else f"TLS {participant['id']}"
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
@@ -213,7 +219,8 @@ def for_the_lab(model: dict) -> dict:
             step["label"] = step["label"].replace("test function", "run")
         elif step["kind"] == "note" and (told := caption(event)):
             step["label"], step["detail"], good = told
-            step["group"] = DETAIL.get(event["event"], "") if good else ""
+            shown = not good or (event["program"], event["event"]) == (ATTACKER, "lab.psk")
+            step["group"] = "" if shown else DETAIL.get(event["event"], "")
             step["style"] = "dut" if good else "rejected"
         elif step["group"]:
             step["group"] = INTERNAL
@@ -224,6 +231,16 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     """(time, program, event) for each step worth showing, in order. `tls` is
     the version that the two sides agree on, or None."""
     told = [m for program in PEERS for m in messages(timeline, program)]
+    posed = posing(timeline)
+    attack = POSING if posed else ATTACK
+
+    def explained(program: str, how, e: dict, *more: object) -> dict | None:
+        """An attacker with the client's key does what a client does, and is explained as one."""
+        if not posed or program != ATTACKER or e.get("event") == "lab.psk":
+            return how(e, *more)
+        about = how({**e, "program": "client"}, *more)
+        return about and {**about, "text": f"{explain.POSES}\n\n{about['text']}"}
+
     early = {m["connection"] for m in told if m["message"] == "ClientHello" and "early_data" in m["fields"]}
     offered = {m["connection"]: m["fields"].get("versions", "") for m in told if m["message"] == "ClientHello"}
     tls13 = tls == "1.3" or (tls is None and "TLS 1.3" in offered.get(1, ""))
@@ -239,7 +256,12 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     for m, (_, _, event) in zip(told, steps, strict=True):
         fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
                   "no_version": tls is None, "early_offered": m["connection"] in early, "hosts": hosts, "refused": refused}  # fmt: skip
-        event["about"] = explain.message(event["message"], sender(m), fields, tls13)
+        who, name = sender(m), event["message"]
+        if posed and who == ATTACKER:
+            about = explain.message(name, "client", fields, tls13)
+            event["about"] = about and {**about, "text": f"{explain.POSES}\n\n{about['text']}"}
+        else:
+            event["about"] = explain.message(name, who, fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     fresh = {
         m["connection"]
@@ -247,15 +269,15 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
         if m["message"] in ("ServerHello", "ServerKeyExchange") and "key_share" in m["fields"]
     }
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
-    connection = dict.fromkeys(PEERS, 1)
+    connection = dict.fromkeys(PEERS, 1) | {ATTACKER: attack}
     # Whom the certificates are for: without a list of names, the subject says it.
     shown = [m["fields"].get("names") or m["fields"].get("subjects", "").partition(", ")[0]
              for m in told if m["message"] == "Certificate" and m["program"] == "client"]  # fmt: skip
     for e in timeline:
         if e["event"] == "lab.reconnect":
             connection[e["program"]] += 1
-        if (e["program"], connection[e["program"]]) == ("server", ATTACK):
-            e = {**e, "attacked": True}
+        if (e["program"], connection[e["program"]]) == ("server", attack):
+            e = {**e, "attacked": "posing" if posed else "copy"}
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] == "tls.sni" and by_key:
@@ -276,18 +298,26 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
             forgotten = (
                 "key" if by_key and now in resumed else "certificate" if now in resumed and now - 1 in asked else ""
             )
-            about = explain.event(e, tls13, now in asked, forgotten)
+            about = explained(e["program"], explain.event, e, tls13, now in asked, forgotten)
             steps.append((e["t"], e["program"], {"level": level, **fields, "about": about}))
     for e in choices(timeline):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.choice(e, tls13)}))
-    for e in (k for program in ("client", "server") for k in keys(timeline, program)):
+    for e in (k for program in (*PEERS,) for k in keys(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
-        about = explain.derived(e, tls13, e["connection"] in resumed, by_key, e["connection"] in fresh)
+        about = explained(
+            e["program"], explain.derived, e, tls13, e["connection"] in resumed, by_key, e["connection"] in fresh
+        )
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": about}))
     for e in (r for program in PEERS for r in records(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
-        steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.record(e, tls13)}))
+        steps.append(
+            (
+                e["t"],
+                e["program"],
+                {"level": "info", **fields, "about": explained(e["program"], explain.record, e, tls13)},
+            )
+        )
     for _, _, event in steps:
         if event["about"] is None:
             del event["about"]

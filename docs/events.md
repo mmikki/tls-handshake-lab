@@ -14,7 +14,7 @@ don't know. Runs from before 2026-12-24 have no number, and are read as version
 
 | Field | Meaning |
 |---|---|
-| program | `client` or `server`; or `attacker`, if the setup has one: who sends a copy of the client's early data, or records the connection and gets the pre-shared key later |
+| program | `client` or `server`; or `attacker`, if the setup has one: who sends a copy of the client's early data, or records the connection and gets the pre-shared key later, or gets that key and connects as the client |
 | event | The event's name, from the tables below |
 | t | Seconds, as a number, by the computer's monotonic clock. All programs read the same clock, so their times can be compared, but only within a run. `lab.text` has none |
 
@@ -70,8 +70,9 @@ wrong; `problems` is the same in words.
 | `wire.opened` | `sender`, `text` | The attacker made the keys from the pre-shared key and the recording, and read the data in a record that the `client` or the `server` sent |
 | `wire.sealed` | `sender`, `records` | A record of `sender`'s doesn't open, so the attacker stops. `records` is how many are left, with that one |
 
-An attacker does one or the other. What the server does on the attacker's connection, if there is one, comes after its last
-`lab.reconnect`. That connection always ends with `lab.failed`, and the server
+An attacker does one of the two, or connects as the client, and then has the
+events of a client. What the server does on the attacker's connection, if there
+is one, comes after its last `lab.reconnect`. A copy always ends with `lab.failed`, and the server
 ends with `lab.done` all the same.
 
 ## The programs
@@ -80,10 +81,10 @@ ends with `lab.done` all the same.
 |---|---|---|
 | `lab.started` | `format`, `mbedtls` | The program has begun. `format` is a number, the version of this format, and `mbedtls` the release that it was built with, such as `4.1.2`. The attacker has no TLS, so it has no `mbedtls` |
 | `lab.listening` | `port`, `hosts` | The server is ready for the client. `hosts` are the names it serves, its default first |
-| `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by |
+| `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by. If the attacker says so, they have the client's, and run the lab's client with it: then their other events are those of a client |
 | `lab.forgot` | | The server has emptied its memory of TLS 1.2's sessions |
 | `lab.no_early_data` | | The server takes no early data from now on, though it did when it gave its ticket |
-| `lab.reconnect` | `with` | This side goes on to the second connection, or the server to a third one, for the attacker. The client says what it has to go on from: `ticket`, `session id` or `nothing`. The server's has no field |
+| `lab.reconnect` | `with` | This side goes on to the second connection, or the server to one for the attacker: the third, or the second if they connect as the client. The client says what it has to go on from: `ticket`, `session id` or `nothing`. The server's has no field |
 | `lab.ticket_key` | | The server has replaced the key of its tickets, and can't open the old ones |
 | `lab.failed` | `what`, `code`, `error` | This side gave up: at what, with Mbed TLS's error code, and that error in words |
 | `lab.timeout` | `seconds` | The lab stopped this program, which was still running after that many seconds, a number. Recorded by `lab/run.py`, not by the program |

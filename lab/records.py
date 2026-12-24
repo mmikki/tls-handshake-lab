@@ -12,7 +12,21 @@ release only.
 from __future__ import annotations
 
 from keys import connections, dumps
-from messages import ALERTS, ATTACK, ATTACKER, CONTENT, DATA, HANDSHAKE, MESSAGES, SKIPS, TOO_MUCH, WRITES
+from messages import (
+    ALERTS,
+    ATTACK,
+    ATTACKER,
+    CONTENT,
+    DATA,
+    HANDSHAKE,
+    MESSAGES,
+    SKIPS,
+    TOO_MUCH,
+    WRITES,
+    as_attacker,
+    as_client,
+    posing,
+)
 
 EARLY_KEYS, HANDSHAKE_KEYS, APPLICATION_KEYS, ONLY_KEYS = (
     "early data keys",
@@ -72,6 +86,8 @@ def copied(timeline: list[dict]) -> list[dict]:
 
 def records(timeline: list[dict], program: str) -> list[dict]:
     """A `tls.record` for each record that `program` sent or read, in order."""
+    if program == ATTACKER and posing(timeline):
+        return as_attacker(records(as_client(timeline), "client"))
     if program == ATTACKER:
         return copied(timeline)
     found: list[dict] = []
