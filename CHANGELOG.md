@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+Two things that go wrong only later: a request that is sent again, and a key
+that leaks. An attacker, a program of its own, shows each.
+
 - **Early data (0-RTT), and someone who sends a copy of it:** four lessons, and a
   choice for setups of your own. A TLS 1.3 client sends its request before the
   handshake is over, the server takes it or not, and an attacker on the path,
@@ -16,7 +21,7 @@ All notable changes are listed here. The format follows
   and gets the key later. They can read it all if there was no fresh key
   exchange, and nothing if there was.
 - The events have new names and a new `program`, `attacker`, for these. Their
-  format is still version 1.
+  format is still version 1, and setups saved by 0.1.0 still load.
 
 ## [0.1.0] - 2026-12-24
 
