@@ -32,6 +32,8 @@ SECTIONS = {
     (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length", (9325, "3.8"): "Application-Layer Protocol Negotiation (ALPN)",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
+    (8446, "5.1"): "Record Layer", (8446, "5.3"): "Per-Record Nonce", (8446, "5.4"): "Record Padding",
+    (5246, "6.2.1"): "Fragmentation", (5246, "6.2.3"): "Record Payload Protection",
 }  # fmt: skip
 
 
@@ -941,6 +943,56 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
 
 
 NEVER = "\n\nNever show one in real use. The lab does, because its keys are made for one run."
+
+
+def record(e: dict, tls13: bool) -> dict:
+    """A record: the envelope that messages travel in."""
+    sent = e["way"] == "sent"
+    does = f"The {e['program']} {'sends' if sent else 'reads'} a record"
+    layer = (8446, "5.1") if tls13 else (5246, "6.2.1")
+    if not e["keys"]:
+        return about(
+            f"{does} with {e['holds']} in it, in the clear: anyone on the path can read it.\n\nA record is "
+            "the envelope of everything in TLS. Before the content there are 5 bytes: its type, a version and its length.",
+            layer,
+        )  # fmt: skip
+    details = e["details"]
+    sender = details["key"].removesuffix("_key")
+    order = ordinal(details["number"] + 1)
+    which = f"the {e['keys'].removeprefix('the ')}"
+    protection = [(8446, "5.2"), (8446, "5.3")] if tls13 else [(5246, "6.2.3")]
+    if not e["holds"]:
+        return about(
+            f"{does}, and tries to open it with the {sender}'s key, one of {which}. It can't. Either the {sender} didn't encrypt "
+            "it with this key, or at all, or it was changed on the way.\n\nThe tag at the end of an encrypted record shows only "
+            "that something is wrong, and not what. TLS doesn't try to go on after that.",
+            *protection,
+        )  # fmt: skip
+    text = (
+        f"{does}, encrypted with the {sender}'s key, one of {which}. It is the {order} with that key. Both sides count them and "
+        "don't send the number: it goes into the encryption, so a record that is left out, sent twice or moved can't be opened."
+    )
+    text += (
+        f"\n\nIn it is {e['holds']}, {details['content_length']} bytes long. The record has {e['length']}: the rest is what "
+        "encryption adds, above all a tag that shows whether anything was changed."
+    )
+    if tls13:
+        text += (
+            f" The record's type says ApplicationData, as for every encrypted record in TLS 1.3. The true type "
+            f"is encrypted too: here, it is {details['content']}. Zeros may follow it to hide the length: Mbed TLS fills up to a "
+            "multiple of 16. So someone on the path sees only that something was sent, how long it is, and when."
+        )
+        protection.append((8446, "5.4"))
+    else:
+        text += (
+            f" In TLS 1.2 the record's type, {e['type']}, isn't encrypted. So anyone on the path can tell a handshake "
+            "message, an alert and data from each other, though they can't read them."
+        )
+    return about(text, *protection)
+
+
+def ordinal(number: int) -> str:
+    return {1: "first", 2: "second", 3: "third"}.get(number, f"{number}th")
 
 
 def derived(e: dict, tls13: bool, resumed: bool, by_key: bool) -> dict:

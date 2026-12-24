@@ -20,6 +20,7 @@ from choices import choices
 from compare import failures
 from keys import keys
 from messages import messages
+from records import records
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
 try:
@@ -44,7 +45,7 @@ DETAIL = {
     "tls.sni": CHOICES, "tls.choice": CHOICES, "tls.psk": CHOICES, "tls.session": CHOICES,
     "cert.issuer": CHECKS, "cert.check": CHECKS, "cert.checked": CHECKS,
     "lab.psk": KEYS, "tls.keys": KEYS, "tls.derived": KEYS,
-    "tls.state": INTERNAL,
+    "tls.record": INTERNAL, "tls.state": INTERNAL,
 }  # fmt: skip
 
 # The diagram's words for a handshake, in place of those for a device under test.
@@ -52,14 +53,14 @@ WORDS = {
     "connections": "Choices, and what they were made from",
     "events": "Checks of the certificates",
     "logs": "Keys and secrets",
-    "packets": "Internal steps, such as the library's states",
+    "packets": "Records, and internal steps such as the library's states",
     "dut": "sent, or decided by one side",
     "infra": "start and end",
     "duration": "took",
     "checks": "",
     "select": "Click a step to read what it does and why, with its fields and bytes.",
     "notes": [
-        "Each arrow is one TLS message, and each box is something one side decided or checked. Time runs down.",
+        "Each arrow is one TLS message, whatever record carries it, and each box is something one side decided or checked. Time runs down.",
         "The messages, and what went wrong, are always shown. The boxes to tick above the diagram add the rest.",
         "Times are from the clock that both programs share, and count from the first event.",
         "A red arrow with a cross is an alert that ended the handshake.",
@@ -157,6 +158,12 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return e["name"], f"from the {e['made_from']}", True
     if kind == "tls.derived":
         return e["name"], f"from the {e['made_from']}" if "made_from" in e else "", True
+    if kind == "tls.record":
+        label = f"{'sends' if e['way'] == 'sent' else 'reads'} a record: {e['type']}"
+        size = f"{e['length']} byte{'' if e['length'] == 1 else 's'}"
+        if not e["holds"]:  # it may not have been encrypted with them, or at all
+            return label, f"{size}, can't be opened with the {e['keys'].removeprefix('the ')}", True
+        return label, f"{size}, {e['keys'] or 'in the clear'}", True
     if kind == "tls.state":
         return f"goes on to {e['entered']}", f"done with {e['left']}", True
     if kind == "tls.connected":
@@ -245,6 +252,9 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         about = explain.derived(e, tls13, e["connection"] in resumed, by_key)
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": about}))
+    for e in (r for program in PEER for r in records(timeline, program)):
+        fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
+        steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.record(e, tls13)}))
     for _, _, event in steps:
         if event["about"] is None:
             del event["about"]
