@@ -74,6 +74,16 @@ LESSONS = {
         lambda t: find(t, "tls.sni", "server")[0]["asked"] == "shop.example"
         and next(m for m in messages(t, "client") if m["message"] == "Certificate")["fields"]["names"] == "*.example",
     ),
+    "One part too many": (
+        {ALERTS: "bad_certificate, from the client" + UNREAD},
+        lambda t: find(t, "tls.sni", "server")[0]["chosen"] == "www.shop.example"
+        and [e["found"] for e in find(t, "cert.check", "client") if e["check"] == "name"] == ["*.example"],
+    ),
+    "The name in its old place": (
+        WORKED,
+        lambda t: [(e["found"], e["result"]) for e in find(t, "cert.check", "client") if e["check"] == "name"]
+        == [("CN=api.example", "good")],
+    ),
     "A longer chain, in RSA": (WORKED | {CHECKED: "4"}, lambda t: certificate_size(t) > 3 * certificate_size(run()[1])),
     "The client proves itself too": (
         WORKED,

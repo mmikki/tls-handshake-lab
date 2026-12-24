@@ -196,16 +196,19 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     for received, sent in unread(told):  # it is one that the other side sent, so it isn't an arrow of its own
         steps[received][2]["message"] = steps[sent][2]["message"]
         steps[sent][2][f"read_by_{told[received]['program']}"] = False
+    hosts = next((e["hosts"] for e in timeline if e["event"] == "lab.listening"), "")
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, program, event) in zip(told, steps, strict=True):
         fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
-                  "no_version": tls is None}  # fmt: skip
+                  "no_version": tls is None, "hosts": hosts}  # fmt: skip
         event["about"] = explain.message(event["message"], sender(m, program), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
     connection = dict.fromkeys(PEER, 1)
-    shown = [m["fields"].get("names", "") for m in told if m["message"] == "Certificate" and m["program"] == "client"]
+    # Whom the certificates are for: without a list of names, the subject says it.
+    shown = [m["fields"].get("names") or m["fields"].get("subjects", "").partition(", ")[0]
+             for m in told if m["message"] == "Certificate" and m["program"] == "client"]  # fmt: skip
     for e in timeline:
         if e["event"] == "lab.reconnect":
             connection[e["program"]] += 1

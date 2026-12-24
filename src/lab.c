@@ -176,6 +176,8 @@ static void check_name(const mbedtls_x509_crt *crt, const char *subject, uint32_
                 add_word(&names, (const char *)s->buf.p, s->buf.len);
             }
         }
+    } else { /* Mbed TLS looks for the name in the subject then */
+        add_word(&names, subject, strlen(subject));
     }
     one_check(now(), subject, 0, "name", names.text, expected,
               (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0 ? "another name" : "good");

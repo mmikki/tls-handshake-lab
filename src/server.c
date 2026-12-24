@@ -38,23 +38,29 @@ static host_t hosts[MAX_HOSTS];
 static size_t n_hosts;
 static const char *chosen;
 
+/* The names of the hosts, in the order they were given. */
+static const char *all_hosts(void)
+{
+    static char all[MAX_HOSTS * 64];
+    for (size_t i = 0, at = 0; i < n_hosts && at < sizeof all; i++) {
+        at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i > 0 ? ", " : "", hosts[i].name);
+    }
+    return all;
+}
+
 static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name, size_t len)
 {
     (void)ctx;
     char asked[256];
     snprintf(asked, sizeof asked, "%.*s", (int)len, (const char *)name);
-    char all[MAX_HOSTS * 64] = "";
-    for (size_t i = 0, at = 0; i < n_hosts && at < sizeof all; i++) {
-        at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i > 0 ? ", " : "", hosts[i].name);
-    }
     for (size_t i = 0; i < n_hosts; i++) {
         if (strcmp(hosts[i].name, asked) == 0) {
             chosen = hosts[i].name;
-            lab_event("tls.sni", "asked", asked, "hosts", all, "chosen", chosen, NULL);
+            lab_event("tls.sni", "asked", asked, "hosts", all_hosts(), "chosen", chosen, NULL);
             return mbedtls_ssl_set_hs_own_cert(ssl, &hosts[i].crt, &hosts[i].key);
         }
     }
-    lab_event("tls.sni", "asked", asked, "hosts", all, "chosen", "", NULL);
+    lab_event("tls.sni", "asked", asked, "hosts", all_hosts(), "chosen", "", NULL);
     return -1; /* Mbed TLS answers with the alert unrecognized_name */
 }
 
@@ -265,7 +271,7 @@ int main(int argc, char **argv)
     if ((ret = mbedtls_net_bind(&listener, NULL, argv[1], MBEDTLS_NET_PROTO_TCP)) != 0) {
         return lab_fail("bind", ret);
     }
-    lab_event("lab.listening", "port", argv[1], NULL);
+    lab_event("lab.listening", "port", argv[1], "hosts", all_hosts(), NULL);
     if ((ret = answer_one(&listener, &conf)) != 0) {
         return ret;
     }

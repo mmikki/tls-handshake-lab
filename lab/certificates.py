@@ -13,13 +13,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-HOSTS = ("shop.example", "api.example")
-
 KEYS = {"p256": "ECDSA P-256", "p384": "ECDSA P-384", "rsa2048": "RSA 2048", "rsa3072": "RSA 3072"}
 NAMES = {
     "own": "a certificate for each host",
-    "both": "one certificate that names both hosts",
+    "both": "one certificate that names every host",
     "wildcard": "one certificate for *.example",
+    "subject": "a certificate for each host, with the name in its subject only",
 }
 # From the root down. The last one signs the server's certificate.
 INTERMEDIATES = {0: (), 1: ("Lab Intermediate",), 2: ("Lab Upper Intermediate", "Lab Intermediate")}
@@ -53,6 +52,17 @@ SERVER_TRUSTS = {
 }
 
 
+EACH = ("own", "subject")  # a certificate for each host, and not one for all
+
+
+def names_served(names: str, hosts: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    """The alternative names in the certificate that each host shows. `names`
+    is one of NAMES, or the learner's own list."""
+    if names in EACH:
+        return {host: (host,) if names == "own" else () for host in hosts}
+    return dict.fromkeys(hosts, {"both": hosts, "wildcard": ("*.example",)}.get(names) or tuple(names.split(",")))
+
+
 @dataclass(frozen=True)
 class Certificates:
     key: str = "p256"  # the server's own key
@@ -63,6 +73,10 @@ class Certificates:
     client: str | None = None  # one of CLIENT
     trusts: str = ""
     server_trusts: str = ""
+    hosts: tuple[str, ...] = ("shop.example", "api.example")
+    subject: str = ""  # of the server's certificates, in place of the host's name
+    valid_from: str = ""  # the server's certificates' first day (UTC), as 2026-12-24
+    valid_until: str = ""  # and their last
 
 
 def new_key(kind: str):
@@ -71,11 +85,23 @@ def new_key(kind: str):
     return ec.generate_private_key({"p256": ec.SECP256R1(), "p384": ec.SECP384R1()}[kind])
 
 
-def certificate(name, key, issuer, signer, *, usage=None, served=(), broken=None):
+def certificate(name, key, issuer, signer, *, usage=None, served=(), broken=None, first="", last=""):
     """A certificate for `key`, signed with `signer`; its own issuer when
-    `issuer` is None. One without a usage is a CA."""
+    `issuer` is None. One without a usage is a CA. It is valid from an hour ago
+    until a day from now, or from the start of `first`, or to the end of `last`."""
     now, day = datetime.datetime.now(datetime.UTC), datetime.timedelta(days=1)
     start, end = {"expired": (-2 * day, -day), "not-yet-valid": (day, 2 * day)}.get(broken, (-day / 24, day))
+    opens = (
+        datetime.datetime.combine(datetime.date.fromisoformat(first), datetime.time(), datetime.UTC) if first else None
+    )
+    closes = (
+        datetime.datetime.combine(datetime.date.fromisoformat(last), datetime.time(23, 59, 59), datetime.UTC)
+        if last
+        else None
+    )
+    # With only one of the two given, the other still leaves a time between them.
+    start = opens or min(now, closes or now) + start
+    end = closes or max(now, opens or now) + end
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
     builder = (
         x509.CertificateBuilder()
@@ -83,8 +109,8 @@ def certificate(name, key, issuer, signer, *, usage=None, served=(), broken=None
         .issuer_name(issuer.subject if issuer else subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now + start)
-        .not_valid_after(now + end)
+        .not_valid_before(start)
+        .not_valid_after(end)
         .add_extension(x509.BasicConstraints(ca=usage is None, path_length=None), critical=True)
     )
     if usage is not None:
@@ -158,14 +184,15 @@ def make_certificates(directory: Path, wanted: Certificates) -> None:
         served = ("wrong.example",) if wanted.broken == "wrong-name" else served
         for_clients = wanted.broken in ("wrong-usage", "wrong-usage-sent")
         usage = ExtendedKeyUsageOID.CLIENT_AUTH if for_clients else ExtendedKeyUsageOID.SERVER_AUTH
-        own = certificate(name, key, issuer, signer, usage=usage, served=served, broken=wanted.broken)
+        own = certificate(wanted.subject or name, key, issuer, signer, usage=usage, served=served, broken=wanted.broken,
+                          first=wanted.valid_from, last=wanted.valid_until)  # fmt: skip
         return b"".join(c.public_bytes(pem) for c in (own, *chain)), pem_key(key)
 
-    if wanted.names == "own":
-        made = {name: host(name, (name,)) for name in HOSTS}
+    served = names_served(wanted.names, wanted.hosts)
+    if wanted.names in EACH:
+        made = {name: host(name, served[name]) for name in wanted.hosts}
     else:
-        one = host("Lab Server", HOSTS if wanted.names == "both" else ("*.example",))
-        made = dict.fromkeys(HOSTS, one)
+        made = dict.fromkeys(wanted.hosts, host("Lab Server", served[wanted.hosts[0]]))
     for name, (certificates, private) in made.items():
         write_pair(directory, name, certificates, private)
     make_client_certificate(directory, wanted)

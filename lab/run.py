@@ -3,6 +3,7 @@ said as one timeline (RUN-1 to RUN-4).
 
     python3 lab/run.py                                    # api.example, hello/2
     python3 lab/run.py --sni shop.example --alpn hello/1
+    python3 lab/run.py --hosts www.my.example --sni www.my.example
     python3 lab/run.py --sni other.example                # a name nobody serves
     python3 lab/run.py --tls 1.2
     python3 lab/run.py --broken missing-intermediate
@@ -31,10 +32,10 @@ import sys
 import time
 from pathlib import Path
 
-from certificates import BROKEN, HOSTS, Certificates, make_certificates
+from certificates import BROKEN, Certificates, make_certificates
 from messages import messages
 from report import write_report
-from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, PSK_SUITES, SUITES, UNSAID, agreed, checked, dump, load
+from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, PSK_SUITES, SUITES, agreed, checked, dump, load, wanted
 from wireshark import CAPTURE, write_capture
 
 ROOT = Path(__file__).parents[1]
@@ -102,7 +103,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     """Runs a setup, and returns the run's directory and events. Whoever asks,
     the setup is checked here, before anything reaches a container (SEC-3)."""
     setup = checked(given)
-    tls = agreed(setup)
+    tls, served = agreed(setup), setup["hosts"].split(",")
     ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
     directory = RUNS / ident
     certs = directory / "certs"
@@ -111,6 +112,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     make_certificates(certs, Certificates(
         setup["key"], setup["ca_key"], int(setup["intermediates"]), setup["names"], setup["broken"] or None,
         setup["client_cert"] or None, setup["trusts"], setup["server_trusts"],
+        tuple(served), setup["subject"], setup["valid_from"], setup["valid_until"],
     ))  # fmt: skip
     if setup["psk"]:
         make_psks(certs, setup["psk"])
@@ -121,11 +123,11 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     # is more than a pipe holds, and a program that waits on a full pipe hangs.
     logs = {name: directory / f"{name}.log" for name in ("server", "client")}
     own = ("/certs/device.crt", "/certs/device.key") if setup["client_cert"] else ("-", "-")
-    host = UNSAID if setup["sni"] == NO_SNI else setup["sni"]
+    host = wanted(setup)
     ca = "-" if setup["checks"] == "nothing" else "/certs/ca.crt"
     names = ("-" if setup["sni"] == NO_SNI else host, "-" if setup["checks"] else host)  # said, and checked
     offered = "" if setup["alpn"] == NO_ALPN else setup["alpn"]
-    hosts = [part for h in HOSTS for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
+    hosts = [part for h in served for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
     server, late = None, {}
     try:
         with open(logs["server"], "w") as server_log, open(logs["client"], "w") as client_log:
@@ -193,6 +195,8 @@ def main() -> int:
     parser.add_argument("--setup", type=Path, metavar="FILE", help="a setup saved from the web application, or a run's")
     for name, choice in CHOICES.items():
         values = "; ".join(v if v == text else f"{v or repr(v)}: {text}" for v, text in choice.options.items())
+        if choice.own:
+            values += f"; or {choice.own.about}"
         parser.add_argument(f"--{name.replace('_', '-')}", metavar="...", help=f"{choice.title}. {values}")
     given = {name: value for name, value in vars(parser.parse_args()).items() if value is not None}
     try:
