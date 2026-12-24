@@ -115,6 +115,14 @@ def runs():
                 choices = {"tls": tls, "client_auth": auth, "client_cert": own}
                 yield pytest.param(choices, id=f"{tls}-{auth}-{own or 'none'}")
         yield pytest.param({"tls": tls, "key": "p384", "groups": "secp256r1"}, id=f"{tls}-other-curve")
+        for choices in (
+            {"ca_usage": "other"},
+            {"key_usage": "encipher"},
+            {"usage": "any", "key_usage": "both"},
+            {"usage": "none", "root_until": "2020-01-01"},
+            {"client_auth": "required", "client_cert": "good", "client_key_usage": "encipher"},
+        ):
+            yield pytest.param({"tls": tls} | choices, id=f"{tls}-{'-'.join(choices.values())}")
         for names in ("both", "wildcard"):
             yield pytest.param({"tls": tls, "key": "rsa2048", "names": names}, id=f"{tls}-{names}")
         for broken in BROKEN:

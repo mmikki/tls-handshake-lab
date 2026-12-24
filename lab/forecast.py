@@ -54,13 +54,32 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
             "the certificate's key too, so the client refuses it."
         )
     today = datetime.datetime.now(datetime.UTC).date().isoformat()  # as text, such dates sort by time
-    if setup["checks"] != "nothing" and setup["valid_from"] > today:
-        found["dates"] = f"The server's certificate isn't valid before {setup['valid_from']}."
-    if setup["checks"] != "nothing" and "" < setup["valid_until"] < today:
-        found["dates"] = f"The server's certificate was valid until {setup['valid_until']} only."
+    if setup["checks"] != "nothing":
+        found |= date_conflict("dates", "The server's certificate", setup["valid_from"], setup["valid_until"], today)
+        if setup["trusts"] != "intermediate":  # or the client looks no higher
+            found |= date_conflict("root-dates", "The root", setup["root_from"], setup["root_until"], today)
+        if setup["intermediates"] != "0":
+            what = "The intermediate" if setup["intermediates"] == "1" else "Each intermediate"
+            days = (setup["intermediate_from"], setup["intermediate_until"])
+            found |= date_conflict("intermediate-dates", what, *days, today)
+        if setup["ca_usage"] == "other":
+            found["ca-usage"] = (
+                "The CAs' certificates don't let them sign others, so the client takes none that they signed."
+            )
+    if setup["key_usage"] == "encipher":
+        found["key-usage"] = (
+            "The server's certificate doesn't let its key sign, and the server must sign. So Mbed TLS's server won't use it."
+        )
     if setup["client_auth"] == "required":
-        found |= client_conflicts(setup, server_groups)
+        found |= client_conflicts(setup, server_groups, today)
     return found
+
+
+def date_conflict(name: str, what: str, first: str, last: str, today: str) -> dict[str, str]:
+    """Why a certificate isn't valid today."""
+    if first > today:
+        return {name: f"{what} isn't valid before {first}."}
+    return {name: f"{what} was valid until {last} only."} if "" < last < today else {}
 
 
 def covers(name: str, host: str) -> bool:
@@ -106,21 +125,26 @@ def key_conflicts(setup: dict[str, str], common: set[str]) -> dict[str, str]:
     return found
 
 
-def client_conflicts(setup: dict[str, str], server_groups: list[str]) -> dict[str, str]:
+def client_conflicts(setup: dict[str, str], server_groups: list[str], today: str) -> dict[str, str]:
     """Why a server that demands a good certificate refuses the client's."""
-    own, trusted = setup["client_cert"], setup["server_trusts"]
+    own, trusted, curve = setup["client_cert"], setup["server_trusts"], CURVES.get(setup["client_key"])
     if not own:
         return {"client": "The server demands a certificate from the client, and the client has none."}
     found = {}
     if own in ("expired", "wrong-usage"):
         why = "has expired" if own == "expired" else "is for servers only"
         found["client"] = f"The server demands a good certificate from the client, and the client's {why}."
+    found |= date_conflict(
+        "client-dates", "The client's certificate", setup["client_from"], setup["client_until"], today
+    )
+    if setup["client_key_usage"] == "encipher":
+        found["client-key-usage"] = "The client's certificate doesn't let its key sign, and the client must sign."
     if trusted != "both" and (own == "untrusted") != (trusted == "another"):
         issuer = "Another Devices Root" if own == "untrusted" else "Lab Devices Root"
         found["issuer"] = f"The client's certificate is from {issuer}, which the server doesn't trust."
-    if agreed(setup) == "1.2" and CURVES["p256"] not in server_groups:
+    if agreed(setup) == "1.2" and curve and curve not in server_groups:
         found["client-curve"] = (
-            f"The client's key is on the curve {CURVES['p256']}, which isn't among the server's groups. In TLS 1.2 those "
+            f"The client's key is on the curve {curve}, which isn't among the server's groups. In TLS 1.2 those "
             "are for the certificate's key too, so the server refuses it."
         )
     return found

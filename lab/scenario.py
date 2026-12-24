@@ -14,7 +14,18 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from certificates import BROKEN, KEYS, NAMES, SERVER_TRUSTS, TRUSTS
+from certificates import (
+    BROKEN,
+    CA_USAGE,
+    CLIENT_USAGE,
+    INTERMEDIATES,
+    KEY_USAGE,
+    KEYS,
+    NAMES,
+    SERVER_TRUSTS,
+    TRUSTS,
+    USAGE,
+)
 from certificates import CLIENT as CLIENT_CERTIFICATES
 
 
@@ -223,58 +234,143 @@ SERVER = {
         groups("x25519,secp256r1", "secp256r1", "secp384r1"),
     ),
 }
+DATE = Own("a date, as 2026-12-24", date, 10, "date")
+WHOM = Own("any name", subject, LONGEST)
+SEVERAL = Own(
+    f"names for one certificate, such as *.shop.example, {MOST_NAMES} at most",
+    several(alternative, MOST_NAMES),
+    MOST_NAMES * (LONGEST + 2),
+)
+
+
+def dates(prefix: str, title: str, whose: str) -> dict[str, Choice]:
+    """The two days that say when a certificate is valid."""
+    return {
+        f"{prefix}_from": Choice(
+            f"{title} valid from",
+            f"The first day of {whose}, in UTC. Left empty, it is an hour ago.",
+            {"": "an hour ago"},
+            DATE,
+        ),
+        f"{prefix}_until": Choice(
+            f"{title} valid until",
+            "The last day, in UTC. Left empty, it is a day from now.",
+            {"": "a day from now"},
+            DATE,
+        ),
+    }
+
+
 CERTIFICATES = {
     "names": Choice(
         "Names",
         "The client accepts a certificate only if it names the host that the client asked for. The names are in a list of "
         "their own in it (subjectAltName), and the subject is only for people to read.",
         NAMES,
-        Own(
-            f"names for one certificate, such as *.shop.example, {MOST_NAMES} at most",
-            several(alternative, MOST_NAMES),
-            MOST_NAMES * (LONGEST + 2),
-        ),
+        SEVERAL,
     ),
     "subject": Choice(
         "The server's subject",
         "Whom the certificate says it is for, in words (its common name). Left empty, it is the host's name, or Lab Server "
         "if one certificate is for all.",
         {"": "the host's name, or Lab Server"},
-        Own("any name", subject, LONGEST),
+        WHOM,
     ),
     "valid_from": Choice(
         "Valid from",
         "The first day of the server's certificate, in UTC. Left empty, it is valid from an hour ago.",
         {"": "an hour ago"},
-        Own("a date, as 2026-12-24", date, 10, "date"),
+        DATE,
     ),
     "valid_until": Choice(
         "Valid until",
         "The last day, in UTC. Left empty, it is valid for one more day. A setup that you save keeps its dates, and its "
         "certificate runs out as a real one does.",
         {"": "a day from now"},
-        Own("a date, as 2026-12-24", date, 10, "date"),
+        DATE,
     ),
     "key": Choice(
         "The server's key",
         "The server signs the handshake with it, to prove who it is. RSA keys and signatures are several times larger.",
         KEYS,
     ),
-    "intermediates": Choice(
-        "Intermediates",
-        "CAs between the root, whose key can so be kept offline, and the server. The server sends their certificates.",
-        {"1": "one", "0": "none: the root signs the server's certificate", "2": "two"},
+    "usage": Choice(
+        "Meant for",
+        "In which role it may be shown (its extended key usage). A client looks for servers in it.",
+        USAGE,
     ),
-    "ca_key": Choice(
-        "The CAs' keys",
-        "What the root and the intermediates sign certificates with. It needn't be of the same kind as the server's.",
-        KEYS,
+    "key_usage": Choice(
+        "What its key may do",
+        "Its key usage. The server signs with the key, so if the certificate says something else only, Mbed TLS's server "
+        "doesn't use it.",
+        KEY_USAGE,
     ),
     "broken": Choice(
         "Mistake",
         "With any of these, the handshake should fail, unless the client doesn't check for it. The diagram shows which "
         "check failed, if the client got to one.",
         {"": "none", **BROKEN},
+    ),
+}
+AUTHORITIES = {
+    "root_subject": Choice(
+        "The root's subject",
+        "The name of the CA that the client trusts. Each certificate names its issuer, and that is how the client finds the "
+        "next one up.",
+        {"": "Lab Root"},
+        WHOM,
+    ),
+    **dates("root", "The root is", "the root's certificate"),
+    "intermediates": Choice(
+        "Intermediates",
+        "CAs between the root, whose key can so be kept offline, and the server. The server sends their certificates.",
+        {"1": "one", "0": "none: the root signs the server's certificate", "2": "two"},
+    ),
+    "intermediate_subject": Choice(
+        "The intermediate's subject",
+        "Of the one that signs the server's certificate. A second one, above it, is always Lab Upper Intermediate.",
+        {"": "Lab Intermediate"},
+        WHOM,
+    ),
+    **dates("intermediate", "The intermediates are", "the intermediates' certificates"),
+    "ca_key": Choice(
+        "The CAs' keys",
+        "What the root and the intermediates sign certificates with. It needn't be of the same kind as the server's.",
+        KEYS,
+    ),
+    "ca_usage": Choice(
+        "What the CAs' keys may do",
+        "The key usage of the root and the intermediates. A CA's should say that it signs certificates. If it says something "
+        "else only, what it signed doesn't count.",
+        CA_USAGE,
+    ),
+}
+DEVICE = {
+    "client_subject": Choice(
+        "The client's subject",
+        "Whom the certificate is for. The server reads the client's name here.",
+        {"": "device-1"},
+        WHOM,
+    ),
+    "client_names": Choice(
+        "Names",
+        "A client's certificate can have a list of names too, but this server doesn't look at it.",
+        {"": "none"},
+        SEVERAL,
+    ),
+    **dates("client", "The client's is", "the client's certificate"),
+    "client_key": Choice(
+        "The client's key", "The client signs the handshake with it, if the server asks for its certificate.", KEYS
+    ),
+    "client_usage": Choice(
+        "Meant for",
+        "In which role it may be shown (its extended key usage). A server looks for clients in it.",
+        CLIENT_USAGE,
+    ),
+    "client_key_usage": Choice(
+        "What its key may do",
+        "Its key usage. The client signs with the key, so the server wants signatures in it, or nothing said.",
+        KEY_USAGE,
     ),
 }
 BOTH = {
@@ -302,7 +398,7 @@ BOTH = {
         },
     ),
 }
-CHOICES = CLIENT | SERVER | CERTIFICATES | BOTH
+CHOICES = CLIENT | SERVER | CERTIFICATES | AUTHORITIES | DEVICE | BOTH
 DEFAULTS = {name: next(iter(choice.options)) for name, choice in CHOICES.items()}
 
 # Where to start: (title, what to look for, what differs from the defaults).
@@ -326,6 +422,8 @@ PRESETS = [
      {"broken": "bad-signature"}),
     ("A forgotten intermediate", "An easy mistake to make on a real server: the chain has a gap.",
      {"broken": "missing-intermediate"}),
+    ("A CA out of date", "The server's own certificate is good, but the one above it has run out. The client refuses all the same.",
+     {"intermediate_from": "2023-01-01", "intermediate_until": "2025-12-31"}),
     ("A certificate for something else", "It is good, but for clients. The server sends it anyway, and the client refuses it.",
      {"broken": "wrong-usage-sent"}),
     ("A name nobody checked", "A CA vouches for the certificate, but for another host. The client doesn't notice.",
@@ -386,11 +484,30 @@ def checked(given: dict) -> dict[str, str]:
     if setup["trusts"] == "intermediate" and setup["intermediates"] == "0":
         raise ValueError("There is no intermediate to trust: choose one or two, or trust the root.")
     if setup["trusts"] and setup["broken"] == "untrusted-root":
-        raise ValueError(f"The mistake says that {BROKEN['untrusted-root']}, so leave whom it trusts at Lab Root.")
-    if setup["valid_from"] and setup["valid_until"] and setup["valid_from"] > setup["valid_until"]:
-        raise ValueError("The certificate's last day is before its first.")
+        raise ValueError(f"The mistake says that {BROKEN['untrusted-root']}, so leave whom it trusts at the root.")
+    for whose in ("valid", "root", "intermediate", "client"):
+        if setup[f"{whose}_from"] and "" < setup[f"{whose}_until"] < setup[f"{whose}_from"]:
+            what = {"valid": "server", "client": "client"}.get(whose, whose)
+            raise ValueError(f"The last day of the {what}'s certificate is before its first.")
     if setup["broken"] in ("expired", "not-yet-valid") and (setup["valid_from"] or setup["valid_until"]):
         raise ValueError(f"The mistake says that {BROKEN[setup['broken']]}, so leave its dates empty.")
+    if setup["broken"].startswith("wrong-usage") and (setup["usage"] or setup["key_usage"]):
+        raise ValueError(f"The mistake says that {BROKEN[setup['broken']]}, so leave what it is for to the lab.")
+    if setup["client_cert"] in ("expired", "wrong-usage"):
+        about = (
+            ("client_from", "client_until")
+            if setup["client_cert"] == "expired"
+            else ("client_usage", "client_key_usage")
+        )
+        if any(setup[name] for name in about):
+            what = "its dates" if setup["client_cert"] == "expired" else "what it is for"
+            raise ValueError(
+                f"The client's certificate is {CLIENT_CERTIFICATES[setup['client_cert']]}, so leave {what} to the lab."
+            )
+    upper, lower = INTERMEDIATES[2]
+    names = [setup["root_subject"] or "Lab Root", upper, setup["intermediate_subject"] or lower]
+    if len(set(names)) < len(names):
+        raise ValueError(f"The CAs need a name each, and there are {', '.join(names)}.")
     if setup["broken"] == "wrong-name" and setup["names"] not in ("own", "both", "wildcard"):
         raise ValueError(f"The mistake says that {BROKEN['wrong-name']}, so leave its names to the lab.")
     if setup["psk"] and (setup["broken"] or setup["client_auth"]):

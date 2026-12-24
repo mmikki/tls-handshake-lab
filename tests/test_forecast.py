@@ -9,6 +9,8 @@ from scenario import CHOICES, checked
 
 ONLY = {"client_auth": "required"}
 MUTUAL = ONLY | {"client_cert": "good"}
+OVER_ROOT, OVER_MIDDLE, OVER_CLIENT = ({f"{whose}_from": "2019-01-01", f"{whose}_until": "2020-01-01"}
+                                       for whose in ("root", "intermediate", "client"))  # fmt: skip
 
 
 @pytest.mark.parametrize("server", CHOICES["server_tls"].options)
@@ -65,6 +67,44 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
         ("dates", {"valid_until": "2020-01-01", "valid_from": "2019-01-01"}),
         ("", {"valid_from": "2020-01-01", "valid_until": "2099-01-01"}),
         ("", {"valid_until": "2020-01-01", "valid_from": "2019-01-01", "checks": "nothing"}),
+        ("root-dates", {"root_from": "2099-01-01"}),
+        ("root-dates", OVER_ROOT),
+        ("root-dates", OVER_ROOT | {"checks": "no-name"}),
+        ("", OVER_ROOT | {"trusts": "intermediate"}),
+        ("", OVER_ROOT | {"checks": "nothing"}),
+        ("intermediate-dates", OVER_MIDDLE),
+        ("intermediate-dates", OVER_MIDDLE | {"trusts": "intermediate"}),
+        ("intermediate-dates", {"intermediate_from": "2099-01-01", "intermediates": "2"}),
+        ("", OVER_MIDDLE | {"intermediates": "0"}),
+        ("root-dates intermediate-dates", OVER_ROOT | OVER_MIDDLE),
+        ("ca-usage", {"ca_usage": "other"}),
+        ("ca-usage", {"ca_usage": "other", "trusts": "intermediate"}),
+        ("ca-usage", {"ca_usage": "other", "intermediates": "0"}),
+        ("", {"ca_usage": "other", "checks": "nothing"}),
+        ("", {"ca_usage": "sign", "intermediates": "2"}),
+        *(("", {"usage": usage}) for usage in ("both", "any", "none")),
+        *(("", {"key_usage": usage, "key": "rsa2048"}) for usage in ("sign", "both")),
+        ("key-usage", {"key_usage": "encipher"}),
+        ("key-usage", {"key_usage": "encipher", "key": "rsa2048", "checks": "nothing"}),
+        ("", {"key_usage": "encipher", "ca_usage": "other", "psk": "same"} | OVER_ROOT),
+        # The names of CAs are how a certificate's issuer is found.
+        ("", {"root_subject": "My Root", "intermediate_subject": "My CA", "intermediates": "2"}),
+        ("", {"root_subject": "Another Root", "trusts": "both"}),
+        ("", {"subject": "Lab Root"}),
+        ("", {"subject": "Lab Intermediate"}),
+        ("", {"subject": "Lab Root", "intermediates": "0"}),
+        ("client-dates", MUTUAL | {"client_from": "2099-01-01"}),
+        ("client-dates", MUTUAL | OVER_CLIENT),
+        ("client", ONLY | OVER_CLIENT),
+        ("", {"client_auth": "optional", "client_cert": "good"} | OVER_CLIENT),
+        ("client-key-usage", MUTUAL | {"client_key_usage": "encipher"}),
+        ("", {"client_auth": "optional", "client_cert": "good", "client_key_usage": "encipher"}),
+        *(("", MUTUAL | {"client_usage": usage}) for usage in ("both", "any", "none")),
+        *(("", MUTUAL | {"client_key_usage": usage}) for usage in ("sign", "both")),
+        *(("", MUTUAL | {"client_key": key}) for key in ("p384", "rsa2048", "rsa3072")),
+        ("client-curve 1.2", MUTUAL | {"client_key": "p384", "server_groups": "x25519,secp256r1"}),
+        ("", MUTUAL | {"client_key": "rsa2048", "server_groups": "secp384r1"}),
+        ("", MUTUAL | {"client_subject": "Lab Devices Root", "client_names": "a.example,*.b.example"}),
         ("alpn", {"alpn": "hello/2", "server_alpn": "hello/1"}),
         ("", {"alpn": "none", "server_alpn": "hello/2"}),
         ("no-alpn", {"alpn": "none", "no_alpn": "refuse"}),

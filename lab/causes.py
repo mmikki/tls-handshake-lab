@@ -15,7 +15,12 @@ from messages import messages
 # The checks of a certificate that give each alert, as mbedtls_ssl_verify_certificate picks it.
 CHECKS = {
     "bad_certificate": {("name", "another name")},
-    "unsupported_certificate": {("use", "another use"), ("curve", "not among them"), ("strength", "too weak")},
+    "unsupported_certificate": {
+        ("use", "another use"),
+        ("key use", "another use"),
+        ("curve", "not among them"),
+        ("strength", "too weak"),
+    },
     "certificate_expired": {("dates", "expired")},
     "certificate_unknown": {("dates", "not valid yet")},
 }
@@ -93,7 +98,7 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
     if alert == "decrypt_error" and any(text.startswith("Invalid binder") for text in said):
         return f"the {other}'s proof doesn't fit the key"
     if alert == "handshake_failure" and any(NOT_FOR_THIS in text for text in said):
-        return "the server's own certificate isn't for servers"
+        return "the server's own certificate isn't for this"
     return certificate(alert, before)
 
 

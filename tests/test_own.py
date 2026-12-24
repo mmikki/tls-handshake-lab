@@ -147,3 +147,95 @@ def test_as_many_and_as_long_names_as_the_lab_takes():
     assert find(timeline, "tls.sni", "server")[0]["hosts"] == ", ".join(hosts)
     assert name_checks(timeline)[0]["found"] == ", ".join(listed)
     assert find(timeline, "cert.checked", "client")[-1]["subject"] == "CN=" + "S" * 60
+
+
+USAGES = x509.oid.ExtendedKeyUsageOID
+
+
+def limits(certificate):
+    """What it says of its use: the roles, and what its key may do."""
+    roles, may = None, None
+    for extension in certificate.extensions:
+        if isinstance(extension.value, x509.ExtendedKeyUsage):
+            roles = list(extension.value)
+        if isinstance(extension.value, x509.KeyUsage):
+            may = [what for what in ("digital_signature", "key_encipherment", "key_cert_sign", "crl_sign")
+                   if getattr(extension.value, what)]  # fmt: skip
+    return roles, may
+
+
+def of_a_chain(directory):
+    """The root's, the intermediates' and the server's certificate, and the client's."""
+    chain = x509.load_pem_x509_certificates((directory / "api.example.crt").read_bytes())
+    device = [read(directory / "device.crt")] if (directory / "device.crt").exists() else []
+    return [read(directory / "ca.crt"), *reversed(chain), *device]
+
+
+def test_each_certificate_has_its_own_subject_and_dates(tmp_path):
+    make_certificates(tmp_path, Certificates(
+        intermediates=2, client="good", root_subject="My Root", intermediate_subject="My CA", client_subject="My Phone",
+        root_from="2001-01-01", root_until="2091-01-01", intermediate_from="2002-01-01", intermediate_until="2092-01-01",
+        client_from="2003-01-01", client_until="2093-01-01", client_names="a.example,*.b.example", client_key="rsa2048",
+    ))  # fmt: skip
+    root, upper, lower, server, device = of_a_chain(tmp_path)
+    assert [c.subject.rfc4514_string() for c in (root, upper, lower, server, device)] == [
+        "CN=My Root", "CN=Lab Upper Intermediate", "CN=My CA", "CN=api.example", "CN=My Phone"]  # fmt: skip
+    years = [tuple(d.year for d in dates(c)) for c in (root, upper, lower, device)]
+    assert years == [(2001, 2091), (2002, 2092), (2002, 2092), (2003, 2093)]
+    assert dates(server)[0].year > 2003
+    assert names(device) == ["a.example", "*.b.example"] and device.public_key().key_size == 2048
+
+
+@pytest.mark.parametrize("usage, roles", [
+    ("", None), ("both", [USAGES.SERVER_AUTH, USAGES.CLIENT_AUTH]), ("any", [USAGES.ANY_EXTENDED_KEY_USAGE]), ("none", []),
+])  # fmt: skip
+@pytest.mark.parametrize("key_usage, may", [
+    ("", None), ("sign", ["digital_signature"]), ("both", ["digital_signature", "key_encipherment"]),
+    ("encipher", ["key_encipherment"]),
+])  # fmt: skip
+def test_a_certificate_says_what_it_is_for(tmp_path, usage, roles, key_usage, may):
+    make_certificates(tmp_path, Certificates(client="good", usage=usage, client_usage=usage, key_usage=key_usage,
+                                             client_key_usage=key_usage))  # fmt: skip
+    root, middle, server, device = of_a_chain(tmp_path)
+    assert limits(root) == limits(middle) == (None, None)
+    assert limits(server) == ([USAGES.SERVER_AUTH] if roles is None else roles or None, may)
+    assert limits(device) == ([USAGES.CLIENT_AUTH] if roles is None else roles or None, may)
+
+
+@pytest.mark.parametrize("ca_usage, may", [("sign", ["key_cert_sign", "crl_sign"]), ("other", ["digital_signature"])])
+def test_a_ca_says_what_its_key_may_do(tmp_path, ca_usage, may):
+    make_certificates(tmp_path, Certificates(ca_usage=ca_usage))
+    root, middle, server = of_a_chain(tmp_path)
+    assert limits(root) == limits(middle) == (None, may) and limits(server)[1] is None
+
+
+def use_checks(timeline, program):
+    return [(e["check"], e["found"], e["result"]) for e in find(timeline, "cert.check", program) if "use" in e["check"]]
+
+
+@each_version
+@pytest.mark.parametrize(
+    "usage, says", [("", "servers"), ("both", "servers, clients"), ("any", "any use"), ("none", "anything")]
+)
+def test_the_client_tells_whom_the_certificate_is_for(tls, usage, says):
+    _, timeline = run(tls=tls, usage=usage)
+    assert use_checks(timeline, "client") == [("use", says, "good")]
+
+
+@each_version
+@pytest.mark.parametrize("key_usage, says, result", [
+    ("sign", "signatures", "good"), ("both", "signatures, encrypting keys", "good"), ("encipher", "encrypting keys", "another use"),
+])  # fmt: skip
+def test_the_server_tells_what_the_client_s_key_may_do(tls, key_usage, says, result):
+    directory, timeline = run(tls=tls, client_auth="required", client_cert="good", client_key_usage=key_usage)
+    assert use_checks(timeline, "server") == [("key use", says, result), ("use", "clients", "good")]
+    (check, _) = [t for t in texts(directory, "cert.check") if "extended key usage" in t or "in its key usage" in t][
+        -2:
+    ]
+    assert ("So its key may sign." if result == "good" else "So its key may not sign") in check
+
+
+@each_version
+def test_the_client_is_known_by_the_name_it_was_given(tls):
+    _, timeline = run(tls=tls, client_auth="required", client_cert="good", client_subject="My Phone")
+    assert '"client":"CN=My Phone"' in find(timeline, "app.answer", "client")[0]["text"]

@@ -35,7 +35,21 @@ from pathlib import Path
 from certificates import BROKEN, Certificates, make_certificates
 from messages import messages
 from report import write_report
-from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, PSK_SUITES, SUITES, agreed, checked, dump, load, wanted
+from scenario import (
+    AUTHORITIES,
+    CHOICES,
+    DEVICE,
+    GROUPS,
+    NO_ALPN,
+    NO_SNI,
+    PSK_SUITES,
+    SUITES,
+    agreed,
+    checked,
+    dump,
+    load,
+    wanted,
+)
 from wireshark import CAPTURE, write_capture
 
 ROOT = Path(__file__).parents[1]
@@ -116,6 +130,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         setup["key"], setup["ca_key"], int(setup["intermediates"]), setup["names"], setup["broken"] or None,
         setup["client_cert"] or None, setup["trusts"], setup["server_trusts"],
         tuple(served), setup["subject"], setup["valid_from"], setup["valid_until"],
+        **{name: setup[name] for name in (*AUTHORITIES, *DEVICE, "usage", "key_usage")
+           if name not in ("ca_key", "intermediates")},
     ))  # fmt: skip
     if setup["psk"]:
         make_psks(certs, setup["psk"])

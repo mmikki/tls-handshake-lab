@@ -64,6 +64,10 @@ LESSONS = {
         {ALERTS: "unknown_ca, from the client" + UNREAD, CHECKED: "1"},
         lambda t: "no issuer found" in results(t),
     ),
+    "A CA out of date": (
+        {ALERTS: "certificate_expired, from the client" + UNREAD, CHECKED: "3"},
+        lambda t: [e["subject"] for e in find(t, "cert.checked", "client") if e["flags"]] == ["CN=Lab Intermediate"],
+    ),
     "A certificate for something else": (
         {ALERTS: "unsupported_certificate, from the client" + UNREAD, CHECKED: "3"},
         lambda t: not any(e["flags"] for e in find(t, "cert.checked", "client")) and find(t, "cert.unfit", "client"),

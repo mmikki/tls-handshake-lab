@@ -28,7 +28,7 @@ SECTIONS = {
     (5489, "2"): "ECDHE_PSK Key Exchange Algorithm",
     (5246, "7.3"): "Handshake Protocol Overview", (5246, "F.1.4"): "Resuming Sessions",
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
-    (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage",
+    (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage", (5280, "4.2.1.3"): "Key Usage",
     (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length", (9325, "3.8"): "Application-Layer Protocol Negotiation (ALPN)",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
@@ -502,7 +502,7 @@ ISSUERS = {
     "bad signature": "It has the right name, but its key doesn't verify the certificate's signature. So the "
     "certificate was changed after it was signed, or signed by someone else in this issuer's name.",
     "out of date": "It has the right name, but isn't valid at this time.",
-    "not allowed to sign": "It has the right name, but isn't a CA certificate that may sign others.",
+    "not allowed to sign": "It has the right name, but isn't a CA certificate that may sign others: either it isn't a CA's, or its key usage says other things only.",
     "chain too long": "It allows fewer certificates below it than this chain has.",
 }
 
@@ -622,6 +622,8 @@ def certificate_check(e: dict) -> dict:
         limits = (
             "It says nothing of its use, so it is good for any."
             if says == "anything"
+            else "The certificate says that it is for any use, in its extended key usage."
+            if says == "any use"
             else f"The certificate says that it is for {says}, in its extended key usage."
         )
         return about(
@@ -629,6 +631,15 @@ def certificate_check(e: dict) -> dict:
             + ("So it fits." if good else "So it doesn't fit, though a CA may well have issued it."),
             (5280, "4.2.1.12"),
         )
+    if e["check"] == "key use":
+        return about(
+            f"The {peer} proves who it is with a signature by the certificate's key. A certificate can say what its key may do, "
+            f"in its key usage. This one says: {says}. "
+            + ("So its key may sign." if good else "So its key may not sign, though it could.")
+            + "\n\nA CA uses this to keep a key to one job. Older TLS had a way for a server to use an RSA key without signing: "
+            "the client encrypted a secret to it. TLS 1.3 dropped that, and Mbed TLS 4 has it no more either.",
+            (5280, "4.2.1.3"),
+        )  # fmt: skip
     if e["check"] == "curve":
         return about(
             f"In TLS 1.2 a side's groups are for the certificate's key too. This key is on {says}, which is "
@@ -815,7 +826,7 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
     if kind == "cert.unfit":
         return about(
             f"The {e['program']} finds that the certificate isn't meant for this, though a CA it trusts issued it: "
-            f"{e['problems'].strip()}. The certificate says itself what it is for, in its extended key usage. Without this check, "
+            f"{e['problems'].strip()}. The certificate says itself what it is for, in its extended key usage, and what its key may do, in its key usage. Without this check, "
             "whoever has a certificate of one kind could pose as the other: any client as a server, for one.",
             (5280, "4.2.1.12"),
         )
