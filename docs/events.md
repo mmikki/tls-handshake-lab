@@ -63,6 +63,7 @@ wrong; `problems` is the same in words.
 
 | Event | Fields | When |
 |---|---|---|
+| `wire.waits` | `seconds` | The attacker has the copy that `wire.copied` tells of, and waits for so many seconds, a number, before it sends it. Only if the setup says so |
 | `wire.copied` | `records` | The attacker has what the client sent on its second connection before the server had answered: so many TLS records |
 | `wire.record` | `way`, `bytes` | It `sent` one of them to the server, or `received` one from it, as it is on the wire |
 
@@ -111,4 +112,5 @@ with its type, its length, what it holds, and which keys it was encrypted with.
 `lab/choices.py` puts together what each side chose and from what, for the
 diagram: the version, the cipher suite, the group, the application protocol and
 the signature. It takes the other side's offer and the choice from the messages,
-and what this side takes from its `tls.settings`.
+and what this side takes from its `tls.settings`. It also
+tells of a ticket that the server doesn't take because of its age.

@@ -69,7 +69,9 @@ TIMEOUT = 20
 # are older than any run gets: another run may be going on.
 LABEL, LEFT_OVER = "tls-handshake-lab", "10m"
 # What the server does with early data, as its program takes it.
-EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once"}
+EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once",
+              "late": "replay"}  # fmt: skip
+LATE = 7  # seconds: Mbed TLS takes a ticket whose age is up to 6 seconds off (MBEDTLS_SSL_TLS1_3_TICKET_AGE_TOLERANCE)
 # Podman's own timer rounds to whole seconds, and can end up to a quarter of a second early.
 EARLY = 0.3
 
@@ -138,13 +140,14 @@ def make_psks(directory: Path, psk: str) -> None:
     (directory / "server.psk").write_text(f"{identity}:{key if psk == 'same' else secrets.token_hex(32)}\n")
 
 
-def replay(name: str, server: str, records: list[bytes], log: Path) -> None:
+def replay(name: str, server: str, records: list[bytes], wait: int, log: Path) -> None:
     """Someone on the path sends the client's records again (LES-8). It gets
-    nothing but them: no key, no certificate, not even the run's directory."""
+    nothing but them: no key, no certificate, not even the run's directory.
+    They may `wait` first, for some seconds."""
     with open(log, "w") as out:
         subprocess.run(
             [*closed(f"container:{server}"), "--interactive", "--name", name, IMAGE,
-             "python3", "/lab/attacker.py", "localhost", PORT],
+             "python3", "/lab/attacker.py", "localhost", PORT, str(wait)],
             input="".join(record.hex() + "\n" for record in records), text=True, stderr=out, check=False, timeout=2 * TIMEOUT,
         )  # fmt: skip
 
@@ -291,11 +294,13 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     pose(attacker_name, server_name, directory, [
                         setup["tls"], "-", names[0], "-", *of_the_client,
                         "-", "-", "once", "/certs/client.psk", fresh, "-"], logs["attacker"])  # fmt: skip
-            if setup["early"] in ("replayed", "once"):
+            if setup["early"] in ("replayed", "once", "late"):
                 # The lab is the path here, and what it saw is what both programs say that they sent.
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
                 if records := first_flight(heard, 2):
-                    replay(attacker_name, server_name, records, logs["attacker"])
+                    replay(
+                        attacker_name, server_name, records, LATE if setup["early"] == "late" else 0, logs["attacker"]
+                    )
             if attacker is not None:
                 attacker.wait(timeout=2 * TIMEOUT)
                 if '"side":"client"' not in logs["attacker"].read_text():  # the server would wait in vain

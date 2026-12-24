@@ -422,13 +422,15 @@ BOTH = {
     "early": Choice(
         "Early data (0-RTT)",
         "With a ticket, a TLS 1.3 client can send its request at once, before the server has answered. That saves a round "
-        "trip, but someone on the path can send a copy of it later, and TLS doesn't stop them.",
+        "trip, but someone on the path can send a copy of it later, and TLS doesn't stop them. If the copy comes seven seconds "
+        "later, the run takes that much longer.",
         {
             "": "none: the request waits for the handshake",
             "yes": "the second connection's request is sent at once, and the server takes it",
             "refused": "it is sent at once, but the server doesn't take it so",
             "replayed": "it is sent at once, and someone on the path sends it again",
             "once": "the same, but the server takes each ticket only once",
+            "late": "it is sent at once, and someone on the path sends it again seven seconds later",
         },
     ),
 }
@@ -488,6 +490,8 @@ PRESETS = [
      {"resume": "yes", "early": "replayed"}),
     ("Each ticket only once", "The same copy, sent to a server that remembers which tickets were used. It does the order once.",
      {"resume": "yes", "early": "once"}),
+    ("A copy that comes too late", "The attacker waits for seven seconds. The ticket's age gives them away, and the server does the order once.",
+     {"resume": "yes", "early": "late"}),
     ("The server remembers", "TLS 1.2 without a ticket: the client shows the session's ID, and the server looks it up.",
      {"tls": "1.2", "resume": "id"}),
     ("Who was that client again?", "Mutual TLS, and a ticket. After it, this server no longer knows the client.",

@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 import run as runner
+from choices import ages
 from compare import facts, failures, worked
 from conftest import each_version, find, run
 from forecast import conflicts
@@ -18,6 +19,7 @@ from test_wireshark import packets
 EARLY = {"resume": "yes", "early": "yes"}
 COPIED = {"resume": "yes", "early": "replayed"}
 ONCE = {"resume": "yes", "early": "once"}
+LATE = {"resume": "yes", "early": "late"}
 AGAIN = {"server_groups": "secp256r1"}  # it leads to a HelloRetryRequest
 
 
@@ -147,12 +149,12 @@ def test_the_attacker_can_read_only_what_is_in_the_clear():
 def test_the_attacker_is_given_nothing_but_the_records(monkeypatch, tmp_path):
     asked = []
     monkeypatch.setattr(runner.subprocess, "run", lambda command, **more: asked.append((command, more)))
-    runner.replay("attacker", "the-server", [b"\x16\x03", b"\x17"], tmp_path / "log")
+    runner.replay("attacker", "the-server", [b"\x16\x03", b"\x17"], 0, tmp_path / "log")
     ((command, more),) = asked
     closed = runner.closed("container:the-server")
     assert command[: len(closed)] == closed
     assert command[len(closed) :] == [
-        "--interactive", "--name", "attacker", runner.IMAGE, "python3", "/lab/attacker.py", "localhost", runner.PORT
+        "--interactive", "--name", "attacker", runner.IMAGE, "python3", "/lab/attacker.py", "localhost", runner.PORT, "0"
     ]  # fmt: skip
     assert more["input"] == "1603\n17\n"
 
@@ -172,6 +174,42 @@ def test_a_server_that_takes_a_ticket_once_does_the_order_once(more):
     assert worked(timeline) and orders(timeline) == ["1"]
     assert [e["result"] for e in find(timeline, "tls.ticket", "server")] == ["first use", "used before"]
     assert data(timeline, "client", 2) == ["yes"]  # the client's own came through
+
+
+def test_a_copy_that_comes_too_late_is_refused_by_its_age():
+    directory, timeline = run(**LATE)
+    assert worked(timeline) and failures(timeline) == [] and orders(timeline) == ["1"]
+    assert data(timeline, "client", 2) == ["yes"]  # the client's own came through
+    waits, copied = find(timeline, "wire.waits", "attacker")[0], find(timeline, "wire.copied", "attacker")[0]
+    assert waits["seconds"] == runner.LATE and copied["t"] - waits["t"] >= runner.LATE
+    # What Mbed TLS reckons is what has passed since the client sent its hello, and what its ticket took to arrive.
+    (late,) = ages(timeline)
+    hello = next(m["t"] for m in told(timeline, "client", 2) if m["message"] == "ClientHello")
+    assert late["connection"] == 3 and abs(late["off"] / 1000 - (late["t"] - hello)) < 1
+    # It takes nothing of the ticket, and starts anew.
+    assert "Certificate" in {m["message"] for m in told(timeline, "server", 3, "sent")}
+    assert "Certificate" not in {m["message"] for m in told(timeline, "server", 2, "sent")}
+    shown = {s["label"]: s for s in steps(directory)["steps"] if s["kind"] == "note"}
+    step = shown["is the ticket's age right?"]
+    assert step["group"] == "" and step["detail"] == f"no: it is {late['off'] / 1000:.1f} seconds more"
+    assert "a copy" in " ".join(step["about"]["text"]) and shown["has a copy, and waits"]["about"]
+
+
+def test_it_is_the_waiting_that_gives_the_copy_away(monkeypatch):
+    """The same, but the attacker waits for less than Mbed TLS lets pass."""
+    monkeypatch.setattr(runner, "LATE", 3)
+    _, timeline = run(**LATE)
+    assert find(timeline, "wire.waits", "attacker")[0]["seconds"] == 3
+    assert orders(timeline) == ["1", "2"] and ages(timeline) == []
+
+
+@pytest.mark.parametrize("setup, read", [(COPIED, True), (ONCE, False), (LATE, False)], ids=["copied", "once", "late"])
+def test_the_failed_handshake_says_whether_the_early_data_was_read(setup, read):
+    directory, timeline = run(**setup)
+    failed = next(s for s in steps(directory)["steps"] if (s["source"], s["label"]) == ("server", "handshake failed"))
+    text = " ".join(failed["about"]["text"])
+    assert ("the server read it before it could know" in text) == read == (len(orders(timeline)) == 2)
+    assert ("did nothing for them" in text) != read
 
 
 def test_one_connection_can_show_its_ticket_twice():
