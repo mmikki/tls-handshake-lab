@@ -9,6 +9,7 @@
 
 #include <mbedtls/debug.h>
 #include <mbedtls/error.h>
+#include <mbedtls/oid.h>
 #include <mbedtls/x509_crt.h>
 
 static void put_string(const char *s, size_t len)
@@ -102,14 +103,149 @@ void lab_expect(const char *name)
     expected = name;
 }
 
+/* Text that is put together from parts. What doesn't fit is left out. */
+typedef struct {
+    char text[512];
+    size_t len;
+} words_t;
+
+static void add_word(words_t *w, const char *word, size_t len)
+{
+    int n = snprintf(w->text + w->len, sizeof w->text - w->len, "%s%.*s", w->len > 0 ? ", " : "", (int)len, word);
+    if (n > 0 && (size_t)n < sizeof w->text - w->len) {
+        w->len += (size_t)n;
+    } else {
+        w->text[w->len] = '\0';
+    }
+}
+
+/* One check of one certificate: what the certificate says, what was wanted,
+ * and what Mbed TLS found, by its flags. The lab checks nothing itself. */
+static void one_check(struct timespec t, const char *subject, int depth, const char *check, const char *found,
+                      const char *wanted, const char *result)
+{
+    begin_at(t, "cert.check");
+    fprintf(stderr, ",\"depth\":%d", depth);
+    field("subject", subject, strlen(subject));
+    field("check", check, strlen(check));
+    field("found", found, strlen(found));
+    field("wanted", wanted, strlen(wanted));
+    field("result", result, strlen(result));
+    end();
+}
+
+static void check_dates(const mbedtls_x509_crt *crt, const char *subject, int depth, uint32_t flags)
+{
+    const mbedtls_x509_time *a = &crt->valid_from, *b = &crt->valid_to;
+    char found[128], today[32];
+    snprintf(found, sizeof found, "%04d-%02d-%02d %02d:%02d to %04d-%02d-%02d %02d:%02d", a->year, a->mon, a->day,
+             a->hour, a->min, b->year, b->mon, b->day, b->hour, b->min);
+    time_t t = time(NULL);
+    struct tm utc;
+    strftime(today, sizeof today, "%Y-%m-%d %H:%M", gmtime_r(&t, &utc));
+    one_check(now(), subject, depth, "dates", found, today,
+              (flags & MBEDTLS_X509_BADCERT_EXPIRED) != 0  ? "expired"
+              : (flags & MBEDTLS_X509_BADCERT_FUTURE) != 0 ? "not valid yet"
+                                                           : "good");
+}
+
+static void check_strength(const mbedtls_x509_crt *crt, const char *subject, int depth, uint32_t flags)
+{
+    const char *hash = "another hash";
+    switch (crt->MBEDTLS_PRIVATE(sig_md)) {
+    case MBEDTLS_MD_SHA256: hash = "SHA-256"; break;
+    case MBEDTLS_MD_SHA384: hash = "SHA-384"; break;
+    case MBEDTLS_MD_SHA512: hash = "SHA-512"; break;
+    default: break;
+    }
+    char found[128];
+    snprintf(found, sizeof found, "signed with %s and %s, for a key of %u bits",
+             crt->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_ECDSA ? "ECDSA" : "RSA", hash,
+             (unsigned)mbedtls_pk_get_bitlen(&crt->pk));
+    uint32_t weak = MBEDTLS_X509_BADCERT_BAD_MD | MBEDTLS_X509_BADCERT_BAD_PK | MBEDTLS_X509_BADCERT_BAD_KEY;
+    one_check(now(), subject, depth, "strength", found, "SHA-256 or better, and 256 bits, or 2048 with RSA",
+              (flags & weak) != 0 ? "too weak" : "good");
+}
+
+static void check_name(const mbedtls_x509_crt *crt, const char *subject, uint32_t flags)
+{
+    words_t names = {.len = 0};
+    if (mbedtls_x509_crt_has_ext_type(crt, MBEDTLS_X509_EXT_SUBJECT_ALT_NAME)) {
+        for (const mbedtls_x509_sequence *s = &crt->subject_alt_names; s != NULL; s = s->next) {
+            if ((s->buf.tag & 0x1F) == MBEDTLS_X509_SAN_DNS_NAME) {
+                add_word(&names, (const char *)s->buf.p, s->buf.len);
+            }
+        }
+    }
+    one_check(now(), subject, 0, "name", names.text, expected,
+              (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0 ? "another name" : "good");
+}
+
+/* The peer's own certificate, from the callback until its last checks. */
+static struct {
+    int waiting;
+    struct timespec t;
+    char subject[256];
+    words_t uses;
+    int on_curve;
+    char curve[32];
+} leaf;
+
+static void remember_leaf(const mbedtls_x509_crt *crt, const char *subject)
+{
+    memset(&leaf, 0, sizeof leaf);
+    leaf.waiting = 1;
+    leaf.t = now();
+    snprintf(leaf.subject, sizeof leaf.subject, "%s", subject);
+    if (!mbedtls_x509_crt_has_ext_type(crt, MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE)) {
+        add_word(&leaf.uses, "anything", 8);
+    } else {
+        for (const mbedtls_x509_sequence *s = &crt->ext_key_usage; s != NULL; s = s->next) {
+            const char *use = MBEDTLS_OID_CMP(MBEDTLS_OID_SERVER_AUTH, &s->buf) == 0   ? "servers"
+                              : MBEDTLS_OID_CMP(MBEDTLS_OID_CLIENT_AUTH, &s->buf) == 0 ? "clients"
+                                                                                       : "something else";
+            add_word(&leaf.uses, use, strlen(use));
+        }
+    }
+    leaf.on_curve = PSA_KEY_TYPE_IS_ECC(mbedtls_pk_get_key_type(&crt->pk));
+    snprintf(leaf.curve, sizeof leaf.curve, "secp%ur1", (unsigned)mbedtls_pk_get_bitlen(&crt->pk));
+}
+
+/* What Mbed TLS checks of the peer's certificate after the callback. */
+static void last_checks(const mbedtls_ssl_context *ssl)
+{
+    if (!leaf.waiting) {
+        return;
+    }
+    leaf.waiting = 0;
+    uint32_t flags = mbedtls_ssl_get_verify_result(ssl);
+    if (leaf.on_curve && mbedtls_ssl_get_version_number(ssl) == MBEDTLS_SSL_VERSION_TLS1_2) {
+        one_check(leaf.t, leaf.subject, 0, "curve", leaf.curve, "one of its groups",
+                  (flags & MBEDTLS_X509_BADCERT_BAD_KEY) != 0 ? "not among them" : "good");
+    }
+    uint32_t misused = MBEDTLS_X509_BADCERT_KEY_USAGE | MBEDTLS_X509_BADCERT_EXT_KEY_USAGE;
+    one_check(leaf.t, leaf.subject, 0, "use", leaf.uses.text, expecting ? "servers" : "clients",
+              (flags & misused) != 0 ? "another use" : "good");
+}
+
 static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
     (void)ctx;
+    static int below; /* the depth before this one: a chain comes from the top down to 0 */
+    int top = below == 0;
+    below = depth;
     char subject[256] = "", issuer[256] = "", why[512] = "";
     mbedtls_x509_dn_gets(subject, sizeof subject, &crt->subject);
     mbedtls_x509_dn_gets(issuer, sizeof issuer, &crt->issuer);
     if (*flags != 0) {
         mbedtls_x509_crt_verify_info(why, sizeof why, "", *flags);
+    }
+    check_dates(crt, subject, depth, *flags);
+    if (!top || (*flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) { /* of one that is trusted, only the dates matter */
+        check_strength(crt, subject, depth, *flags);
+    }
+    if (depth == 0 && expected != NULL) {
+        check_name(crt, subject, *flags);
     }
     begin("cert.checked");
     fprintf(stderr, ",\"depth\":%d,\"flags\":%lu", depth, (unsigned long)*flags);
@@ -120,6 +256,9 @@ static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flag
         field("expected", expected != NULL ? expected : "", expected != NULL ? strlen(expected) : 0);
     }
     end();
+    if (depth == 0) {
+        remember_leaf(crt, subject);
+    }
     return 0;
 }
 
@@ -227,6 +366,7 @@ int lab_handshake(mbedtls_ssl_context *ssl)
             ret = mbedtls_ssl_handshake_step(ssl);
         }
         int after = ssl->MBEDTLS_PRIVATE(state);
+        last_checks(ssl);
         if (ret == 0 && expecting && !has_psk && before == MBEDTLS_SSL_SERVER_CERTIFICATE && after != before) {
             if ((mbedtls_ssl_get_verify_result(ssl) & MBEDTLS_X509_BADCERT_SKIP_VERIFY) != 0) {
                 lab_event("cert.unchecked", "skipped", "everything", NULL);

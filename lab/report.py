@@ -75,6 +75,12 @@ def common_name(name: str) -> str:
     return name.removeprefix("CN=")
 
 
+def check_label(e: dict) -> str:
+    asked = {"dates": "valid now?", "name": f"for {e['wanted']}?", "use": f"meant for {e['wanted']}?",
+             "strength": "strong enough?", "curve": "its curve taken?"}  # fmt: skip
+    return f"{common_name(e['subject'])}: {asked[e['check']]}"
+
+
 def caption(e: dict) -> tuple[str, str, bool] | None:
     """The label and detail of an event that is part of the story, and
     whether it went well. The others are shown on request."""
@@ -82,7 +88,13 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "cert.issuer":
         tried = f"{common_name(e['candidate'])} ({e['source']}): " if e["candidate"] else ""
         good = e["result"] in ("issuer", "other name")
-        return f"who issued {common_name(e['subject'])}?", tried + e["result"], good
+        found = "issuer, good signature" if e["result"] == "issuer" else e["result"]
+        return f"who issued {common_name(e['subject'])}?", tried + found, good
+    if kind == "cert.check":
+        good = e["result"] == "good"
+        if good and e["check"] in ("strength", "curve"):
+            return None  # there on request, as the lab's certificates are never too weak
+        return check_label(e), e["found"] if good else f"{e['result']}: {e['found'] or 'none'}", good
     if kind == "cert.checked":
         good = not e["flags"]
         return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", e["problems"].strip(), good
@@ -144,6 +156,8 @@ def for_the_lab(model: dict) -> dict:
             step["group"], step["style"] = "", "dut" if good else "rejected"
         elif step["record"]["attributes"].get("event") == "tls.derived":
             step["label"] = step["record"]["attributes"]["name"]
+        elif step["record"]["attributes"].get("event") == "cert.check":
+            step["label"], step["detail"] = (check_label(e := step["record"]["attributes"]), e["found"])
     return model
 
 
