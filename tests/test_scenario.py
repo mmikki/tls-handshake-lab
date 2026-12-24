@@ -34,13 +34,13 @@ def test_a_file_from_before_a_choice_existed_still_opens():
         file(kind="something else"), file(version=2), file(version="1"), file(version=True), file(setup=[]),
         file(extra=1), file(setup={"volume": "/"}), file(setup={"sni": "--privileged"}), file(setup={"sni": None}),
         file(setup={"sni": ["api.example"]}), file(setup={"intermediates": 1}), file(setup={"tls": "1.3\n"}),
-        file(setup={"intermediates": "0", "broken": "missing-intermediate"}),
+        file(setup={"intermediates": "0", "broken": "missing-intermediate"}), file(setup={"hosts": ["my.example"]}),
         b'{"kind": "tls-handshake-lab setup", "version": 1, "setup": {"tls": "1.2", "tls": "1.3"}}',
     ],
     ids=lambda d: d[:60].decode("ascii", "replace"),
 )  # fmt: skip
 def test_anything_else_is_refused(data):
-    with pytest.raises(ValueError, match="^(The |There |.* isn't one of the lab's choices)"):
+    with pytest.raises(ValueError, match="^(The |There |.* isn't one of the lab's choices|.* for the lab: )"):
         load(data)
 
 
@@ -51,6 +51,53 @@ def test_a_run_checks_its_setup_whoever_asks(monkeypatch, wrong):
         runner.run(wrong)
 
 
+GOOD = {
+    "sni": ["my.example", "a.b.c.example", "x-1.example", "1.example", "xn--bcher-kva.example", "a" * 52 + ".example"],
+    "hosts": ["my.example", "a.example,b.example,c.example,d.example"],
+    "names": ["my.example", "*.my.example", "*.example,my.example"],
+    "subject": ["My Server", "*.my.example", "a", "St. John_2 - x"],
+    "valid_from": ["2000-01-01", "2024-02-29"],
+}
+BAD = {
+    "sni": ["example", "My.example", "-a.example", "a-.example", "a..example", ".example", "a.example.", "a_b.example",
+            "../a.example", "/a.example", "a.example\n", "a b.example", "192.0.2.1", "a.1", "b\u00fccher.example",
+            "*.my.example", "a.example,b.example", "a.example\0", "a" * 53 + ".example"],
+    "hosts": ["a.example,", ",", "a.example,a.example", "*.example", "a.example;b.example",
+              "a.example,b.example,c.example,d.example,e.example", "a.example,-p"],
+    "names": ["*", "*.", "*.*.example", "a.*.example", "**.example", "both,my.example", "*." + "a" * 59],
+    "subject": [" a", "a ", "-a", "a,CN=b", "a=b", "a/b", "a\nb", "<b>", "a\"b", "\u00e4", "a" * 61, "a::b"],
+    "valid_from": ["2025-02-29", "24-12-2026", "2026-1-1", "1999-12-31", "2100-01-01", "20261224", "2026-12-24T00:00",
+                   "\u0662\u0660\u0662\u0666-01-01", "2026-12-24\n"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name, value", [(name, value) for name, values in GOOD.items() for value in values])
+def test_a_value_of_one_s_own_has_the_choice_s_form(name, value):
+    assert checked({name: value}) == DEFAULTS | {name: value}
+    assert load(dump(checked({name: value})).encode())[name] == value
+
+
+@pytest.mark.parametrize("name, value", [(name, value) for name, values in BAD.items() for value in values], ids=ascii)
+def test_no_other_value_gets_through(name, value):
+    """Whatever a program could take for an option, a path, another value or markup is refused."""
+    with pytest.raises(ValueError, match="for the lab: |Give each name once"):
+        checked({name: value})
+
+
+def test_spaces_after_the_commas_are_dropped():
+    assert checked({"hosts": "a.example, b.example"})["hosts"] == "a.example,b.example"
+
+
+@pytest.mark.parametrize("given", [
+    {"valid_from": "2026-12-24", "valid_until": "2026-12-23"}, {"broken": "expired", "valid_until": "2099-01-01"},
+    {"broken": "not-yet-valid", "valid_from": "2020-01-01"}, {"broken": "wrong-name", "names": "my.example"},
+    {"broken": "wrong-name", "names": "subject"},
+], ids=str)  # fmt: skip
+def test_what_contradicts_itself_is_refused(given):
+    with pytest.raises(ValueError, match="before its first|The mistake says"):
+        checked(given)
+
+
 def test_a_saved_run_can_be_run_again_from_the_command_line(tmp_path):
     first, timeline = run("shop.example", "hello/1", tls="1.2")
     lab = [sys.executable, "-B", str(Path(runner.__file__)), "--setup", str(first / "setup.json")]
@@ -58,8 +105,8 @@ def test_a_saved_run_can_be_run_again_from_the_command_line(tmp_path):
     assert find(timeline, "app.answer", "client")[0]["text"] in again
     changed = subprocess.run([*lab, "--sni", "api.example"], capture_output=True, text=True, check=True).stdout
     assert "hello world from api.example" in changed
-    refused = subprocess.run([*lab, "--sni", "x"], capture_output=True, text=True, check=False)
-    assert refused.returncode == 2 and "isn't one of the lab's choices" in refused.stderr
+    refused = subprocess.run([*lab, "--sni", "x x"], capture_output=True, text=True, check=False)
+    assert refused.returncode == 2 and "isn't a host's name for the lab" in refused.stderr
 
 
 def test_every_choice_has_an_option_and_a_default():

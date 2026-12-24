@@ -10,7 +10,8 @@ A run starts containers on this computer, so the server is careful about who
 can ask for one (SEC-1). It listens on the loopback address only. Another web
 site open in the same browser can reach that address too, so a request must
 name this server as its host, and a run must be asked for from its own page.
-Every value is one of the choices below, never free text (SEC-3).
+Every value is one of the choices below, or of the strict form that the
+choice has for the learner's own (SEC-3).
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ header p { margin: 4px 0 24px; color: var(--muted); }
 fieldset { min-width: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
 legend { float: left; width: 100%; font-weight: 600; font-size: 17px; margin-bottom: 8px; } legend + * { clear: both; }
 label { display: block; font-weight: 600; margin-top: 12px; }
-select { width: 100%; margin: 4px 0; padding: 8px; font: inherit; color: inherit; background: var(--bg);
+select, input[type=text], input[type=date] { width: 100%; margin: 4px 0; padding: 8px; font: inherit; color: inherit; background: var(--bg);
   border: 1px solid var(--line); border-radius: 4px; }
 small { display: block; color: var(--muted); font-size: 13px; }
 .both { margin-top: 16px; }
@@ -135,15 +136,34 @@ def page(title: str, body: str, kind: str = "") -> str:
     )
 
 
+OWN = "-own"  # the page's field for a value of the learner's own, beside the choice's
+
+
 def field(name: str, choice: Choice, chosen: str) -> str:
     options = "".join(
         f'<option value="{html.escape(value)}"{" selected" if value == chosen else ""}>{html.escape(text)}</option>'
         for value, text in choice.options.items()
     )
+    alone = list(choice.options) == [""]  # there is nothing to choose from, only to write or leave empty
+    counts = " What you write counts, whatever is selected." if choice.own and not alone else ""
+    own, about = "", f'<small id="{name}-about">{html.escape(choice.about)}{counts}</small>'
+    if choice.own:
+        value = "" if chosen in choice.options else chosen
+        label = "" if alone else f' aria-label="{html.escape(choice.title)}: your own"'
+        own = (
+            f'<input type="{choice.own.kind}" id="{name}{"" if alone else OWN}" name="{name}{"" if alone else OWN}"'
+            f' value="{html.escape(value)}" maxlength="{choice.own.most}" autocomplete="off" spellcheck="false"'
+            f' placeholder="{"" if alone else "or "}{html.escape(choice.own.about)}"{label} aria-describedby="{name}-about">'
+        )
+        if value:  # if the learner empties the field, the default counts
+            options = (
+                f'<option value="{html.escape(next(iter(choice.options)))}" selected>your own, below</option>{options}'
+            )
+        if alone:
+            return f'<div><label for="{name}">{html.escape(choice.title)}</label>{own}{about}</div>'
     return (
         f'<div><label for="{name}">{html.escape(choice.title)}</label>'
-        f'<select id="{name}" name="{name}" aria-describedby="{name}-about">{options}</select>'
-        f'<small id="{name}-about">{html.escape(choice.about)}</small></div>'
+        f'<select id="{name}" name="{name}" aria-describedby="{name}-about">{options}</select>{own}{about}</div>'
     )
 
 
@@ -255,9 +275,12 @@ def read_form(text: str) -> tuple[dict[str, str], str, bool, set[str]]:
     """The setup in a query or a form, where the choices left out are the
     defaults; the run to compare it with, or ""; whether to run it in both
     versions of TLS; and the warnings that the page has shown."""
-    given = dict(urllib.parse.parse_qsl(text, keep_blank_values=True, max_num_fields=len(CHOICES) + 3))
+    given = dict(urllib.parse.parse_qsl(text, keep_blank_values=True, max_num_fields=2 * len(CHOICES) + 3))
     against, both = given.pop("against", ""), given.pop("both", "")
     warned = set(given.pop("warned", "").split(","))
+    for name, choice in CHOICES.items():
+        if choice.own and (own := given.pop(name + OWN, "").strip()):
+            given[name] = own
     if against and not has_run(against):
         raise ValueError("The run to compare with isn't there any more.")
     if both not in ("", "tls"):

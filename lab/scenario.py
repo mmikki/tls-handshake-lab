@@ -1,11 +1,17 @@
 """A setup: everything the learner chooses for a run (CFG-1 to CFG-7). The
 web application, the command line and the setup files all use the choices
 below, and nothing else is accepted: a file from someone else is data, and
-can't ask for anything that the page doesn't offer (SEC-3)."""
+can't ask for anything that the page doesn't offer (SEC-3). A few choices take
+a value of the learner's own: a host's name, a certificate's subject or a date.
+Each has one strict form, which leaves no room for an option of a program, a
+path or markup."""
 
 from __future__ import annotations
 
+import datetime
 import json
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from certificates import BROKEN, KEYS, NAMES, SERVER_TRUSTS, TRUSTS
@@ -13,10 +19,78 @@ from certificates import CLIENT as CLIENT_CERTIFICATES
 
 
 @dataclass(frozen=True)
+class Own:
+    """A value of the learner's own, beside a choice's options."""
+
+    about: str  # what to write
+    read: Callable[[str], str]  # the value as the lab keeps it, or a ValueError with a text for the learner
+    most: int  # characters
+    kind: str = "text"  # of the page's field
+
+
+@dataclass(frozen=True)
 class Choice:
     title: str
     about: str
     options: dict[str, str]  # value: what the page calls it; the first is the default
+    own: Own | None = None
+
+    def says(self, value: str) -> str:
+        """What the page calls a value."""
+        return self.options.get(value, value.replace(",", ", "))
+
+
+LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+HOST = re.compile(rf"(?:{LABEL}\.)+(?=[a-z0-9-]*[a-z]){LABEL}")  # an IP address isn't one
+NAME = re.compile(rf"\*\.{LABEL}")
+SUBJECT = re.compile(r"[A-Za-z0-9*](?:[A-Za-z0-9 .*_-]*[A-Za-z0-9.])?")
+MOST_HOSTS, MOST_NAMES, LONGEST = 4, 8, 60
+
+
+def host(value: str) -> str:
+    if len(value) > LONGEST or not HOST.fullmatch(value):
+        raise ValueError(
+            f"{value[:LONGEST]!r} isn't a host's name for the lab: small letters, digits and hyphens, in two or more parts "
+            f"with dots between, such as www.shop.example, and {LONGEST} characters at most."
+        )
+    return value
+
+
+def alternative(value: str) -> str:
+    """A name in a certificate: a host's, or *. and what follows, which can be a single part."""
+    if value.startswith("*."):
+        if len(value) > LONGEST or not NAME.fullmatch(value):
+            host(value[2:])
+        return value
+    return host(value)
+
+
+def several(read: Callable[[str], str], most: int) -> Callable[[str], str]:
+    def each(value: str) -> str:
+        found = [read(part.strip(" ")) for part in value.split(",")]
+        if len(found) > most or len(set(found)) < len(found):
+            raise ValueError(f"Give each name once, and {most} at most.")
+        return ",".join(found)
+
+    return each
+
+
+def subject(value: str) -> str:
+    if len(value) > LONGEST or not SUBJECT.fullmatch(value):
+        raise ValueError(
+            f"{value[:LONGEST]!r} isn't a subject for the lab: letters, digits, spaces, and any of . - _ *, and {LONGEST} "
+            "characters at most."
+        )
+    return value
+
+
+def date(value: str) -> str:
+    if re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", value):
+        try:
+            return datetime.date.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
+    raise ValueError(f"{value[:LONGEST]!r} isn't a date for the lab: write it as 2026-12-24, from 2000 to 2099.")
 
 
 def protocols(*others: str) -> dict[str, str]:
@@ -43,8 +117,7 @@ def groups(*values: str) -> dict[str, str]:
     return {"": "all that Mbed TLS has, x25519 first", **{v: v.replace(",", ", then ") for v in values}}
 
 
-# A client that sends no SNI still wants a host.
-NO_SNI, UNSAID = "none", "api.example"
+NO_SNI = "none"
 NO_ALPN = "none"
 
 VERSIONS = {"1.3": "TLS 1.3 only", "1.2": "TLS 1.2 only", "1.3,1.2": "TLS 1.3, or 1.2"}
@@ -60,8 +133,9 @@ CLIENT = {
         "Host name (SNI)",
         "The host the client asks for, in its first message. The server picks the certificate by it.",
         {"api.example": "api.example", "shop.example": "shop.example",
-         "other.example": "other.example, which the server doesn't have",
-         NO_SNI: f"none: it wants {UNSAID}, but doesn't say so"},
+         "other.example": "other.example, which the server has only if you give it one",
+         NO_SNI: "none: it wants the last of the server's hosts, but doesn't say so"},
+        Own("a host's name", host, LONGEST),
     ),
     "alpn": Choice(
         "Protocols it offers (ALPN)",
@@ -104,6 +178,13 @@ CLIENT = {
     ),
 }  # fmt: skip
 SERVER = {
+    "hosts": Choice(
+        "Hosts it serves",
+        "One server can answer for several names, each with a certificate. The first is its default, for a client that "
+        "doesn't say which it wants.",
+        {"shop.example,api.example": "shop.example and api.example", "api.example": "api.example only"},
+        Own(f"names, with commas between, {MOST_HOSTS} at most", several(host, MOST_HOSTS), MOST_HOSTS * (LONGEST + 2)),
+    ),
     "server_tls": Choice(
         "TLS versions it takes",
         "It takes the newest that the client offers too. With none in common, the handshake fails.",
@@ -139,8 +220,34 @@ SERVER = {
 CERTIFICATES = {
     "names": Choice(
         "Names",
-        "The client accepts a certificate only if it names the host that the client asked for.",
+        "The client accepts a certificate only if it names the host that the client asked for. The names are in a list of "
+        "their own in it (subjectAltName), and the subject is only for people to read.",
         NAMES,
+        Own(
+            f"names for one certificate, such as *.shop.example, {MOST_NAMES} at most",
+            several(alternative, MOST_NAMES),
+            MOST_NAMES * (LONGEST + 2),
+        ),
+    ),
+    "subject": Choice(
+        "The server's subject",
+        "Whom the certificate says it is for, in words (its common name). Left empty, it is the host's name, or Lab Server "
+        "if one certificate is for all.",
+        {"": "the host's name, or Lab Server"},
+        Own("any name", subject, LONGEST),
+    ),
+    "valid_from": Choice(
+        "Valid from",
+        "The first day of the server's certificate, in UTC. Left empty, it is valid from an hour ago.",
+        {"": "an hour ago"},
+        Own("a date, as 2026-12-24", date, 10, "date"),
+    ),
+    "valid_until": Choice(
+        "Valid until",
+        "The last day, in UTC. Left empty, it is valid for one more day. A setup that you save keeps its dates, and its "
+        "certificate runs out as a real one does.",
+        {"": "a day from now"},
+        Own("a date, as 2026-12-24", date, 10, "date"),
     ),
     "key": Choice(
         "The server's key",
@@ -219,6 +326,10 @@ PRESETS = [
      {"broken": "untrusted-root", "checks": "nothing"}),
     ("One certificate for every host", "*.example covers shop.example too, so both hosts get the same certificate.",
      {"sni": "shop.example", "names": "wildcard"}),
+    ("One part too many", "The * stands for one part of a name, so *.example doesn't cover www.shop.example.",
+     {"hosts": "shop.example,www.shop.example", "sni": "www.shop.example", "names": "wildcard"}),
+    ("The name in its old place", "Only the subject names the host. Mbed TLS still takes that, and browsers no longer do.",
+     {"names": "subject"}),
     ("A longer chain, in RSA", "Two intermediates to check, and a Certificate message several times larger.",
      {"key": "rsa3072", "ca_key": "rsa3072", "intermediates": "2"}),
     ("The client proves itself too", "Mutual TLS: the server asks, and the client shows a certificate and signs.",
@@ -252,18 +363,28 @@ MOST_BYTES = 10_000  # of a setup file, or of a form
 def checked(given: dict) -> dict[str, str]:
     """A whole setup: what is given, and the defaults for the rest. Raises
     ValueError, with a text for the learner, for anything else."""
+    setup = dict(DEFAULTS)
     for name, value in given.items():
         if name not in CHOICES:
             raise ValueError(f"The lab has no choice called {name!r}.")
-        if not isinstance(value, str) or value not in CHOICES[name].options:
+        choice = CHOICES[name]
+        if isinstance(value, str) and value not in choice.options and choice.own:
+            value = choice.own.read(value)
+        elif not isinstance(value, str) or value not in choice.options:
             raise ValueError(f"{value!r} isn't one of the lab's choices for {name!r}.")
-    setup = DEFAULTS | given
+        setup[name] = value
     if setup["broken"] == "missing-intermediate" and setup["intermediates"] == "0":
         raise ValueError("There is no intermediate to forget: choose one or two, or another mistake.")
     if setup["trusts"] == "intermediate" and setup["intermediates"] == "0":
         raise ValueError("There is no intermediate to trust: choose one or two, or trust the root.")
     if setup["trusts"] and setup["broken"] == "untrusted-root":
         raise ValueError(f"The mistake says that {BROKEN['untrusted-root']}, so leave whom it trusts at Lab Root.")
+    if setup["valid_from"] and setup["valid_until"] and setup["valid_from"] > setup["valid_until"]:
+        raise ValueError("The certificate's last day is before its first.")
+    if setup["broken"] in ("expired", "not-yet-valid") and (setup["valid_from"] or setup["valid_until"]):
+        raise ValueError(f"The mistake says that {BROKEN[setup['broken']]}, so leave its dates empty.")
+    if setup["broken"] == "wrong-name" and setup["names"] not in ("own", "both", "wildcard"):
+        raise ValueError(f"The mistake says that {BROKEN['wrong-name']}, so leave its names to the lab.")
     if setup["psk"] and (setup["broken"] or setup["client_auth"]):
         what = "make a mistake in" if setup["broken"] else "ask the client for"
         raise ValueError(f"With a pre-shared key there is no certificate to {what}: choose one or the other.")
@@ -273,6 +394,11 @@ def checked(given: dict) -> dict[str, str]:
 def agreed(setup: dict[str, str]) -> str | None:
     """The version of TLS that the two sides will speak: the newest that both have."""
     return max(set(setup["tls"].split(",")) & set(setup["server_tls"].split(",")), default=None)
+
+
+def wanted(setup: dict[str, str]) -> str:
+    """The host that the client wants, also if it doesn't say so."""
+    return setup["hosts"].split(",")[-1] if setup["sni"] == NO_SNI else setup["sni"]
 
 
 def dump(setup: dict[str, str]) -> str:

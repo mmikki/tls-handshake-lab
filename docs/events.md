@@ -38,7 +38,7 @@ wrong; `problems` is the same in words.
 | Event | Fields | When |
 |---|---|---|
 | `cert.issuer` | `subject`, `issuer`, `candidate`, `source`, `result` | One certificate was considered as the issuer of `subject`, whose issuer should be `issuer`. `source` is `trusted` or `sent`. `result` is `issuer`, or why it isn't: `other name`, `not allowed to sign`, `chain too long`, `bad signature`, `out of date`. When none is left, it is `no issuer found`, and `candidate` and `source` are empty. From [patch 0001](../patches/0001-report-each-issuer-considered.patch) |
-| `cert.check` | `depth`, `subject`, `check`, `found`, `wanted`, `result` | One check of the certificate at `depth`, a number, with what the certificate says (`found`) and what was `wanted`. `check` is `dates`; `strength`, of its signature and key, but not for a trusted root; and at depth 0 `name`, on a client that checks it, `curve`, in TLS 1.2 with an ECDSA key, and `use`. `result` is `good`, or `expired`, `not valid yet`, `too weak`, `another name`, `not among them` or `another use`. Mbed TLS makes the checks, and this tells their results: `curve` and `use` come after `cert.checked`, as Mbed TLS checks them last |
+| `cert.check` | `depth`, `subject`, `check`, `found`, `wanted`, `result` | One check of the certificate at `depth`, a number, with what the certificate says (`found`) and what was `wanted`. For `name`, `found` is the list of alternative names, or without one the subject, as `CN=...`. `check` is `dates`; `strength`, of its signature and key, but not for a trusted root; and at depth 0 `name`, on a client that checks it, `curve`, in TLS 1.2 with an ECDSA key, and `use`. `result` is `good`, or `expired`, `not valid yet`, `too weak`, `another name`, `not among them` or `another use`. Mbed TLS makes the checks, and this tells their results: `curve` and `use` come after `cert.checked`, as Mbed TLS checks them last |
 | `cert.checked` | `depth`, `flags`, `subject`, `issuer`, `problems`, `expected` | A certificate was checked, from the root down to `depth` 0, a number. `expected` is the name that the server's certificate must have, on the client and at depth 0 only, and empty if the client doesn't check it |
 | `cert.unfit` | `flags`, `problems` | The peer's certificate isn't for this use, or in TLS 1.2, its key is on a curve that isn't among this side's groups (flag 0x10000). Mbed TLS checks that after the rest. Recorded when the handshake is over, with the time of the check |
 | `cert.unchecked` | `skipped` | The client left out a check, because the setup says so: the `name`, or `everything` |
@@ -54,7 +54,7 @@ wrong; `problems` is the same in words.
 
 | Event | Fields | When |
 |---|---|---|
-| `lab.listening` | `port` | The server is ready for the client |
+| `lab.listening` | `port`, `hosts` | The server is ready for the client. `hosts` are the names it serves, its default first |
 | `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by |
 | `lab.forgot` | | The server has emptied its memory of TLS 1.2's sessions |
 | `lab.reconnect` | `with` | This side goes on to the second connection. The client says what it has to go on from: `ticket`, `session id` or `nothing`. The server's has no field |

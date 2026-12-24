@@ -15,7 +15,7 @@ hello world, and the run is drawn as a sequence diagram. Click a step to read
 what it does and why, with links to the RFCs. It starts with the messages and
 whatever went wrong. Tick a box to add the choices, the checks of the
 certificates, the keys and secrets, or the library's own steps. In the web application you
-choose the host name, the protocols, the TLS versions of each side, the ciphers and key
+choose the host names, your own if you like, the protocols, the TLS versions of each side, the ciphers and key
 exchange, the certificates of both sides, with a mistake if you like, and what
 each side checks and whom it trusts, or a key that both have beforehand
 instead of certificates. If the choices don't fit together, the page
@@ -42,6 +42,7 @@ The same runs from the command line:
 scripts/setup.sh                                      # once: builds the image, fetches the tools
 python3 lab/run.py                                    # both sides agree
 python3 lab/run.py --sni shop.example --alpn hello/1  # another certificate, another protocol
+python3 lab/run.py --hosts my.example --sni my.example  # a host of your own
 python3 lab/run.py --sni other.example                # a name the server doesn't have
 python3 lab/run.py --alpn hello/9                     # no protocol in common
 python3 lab/run.py --tls 1.2                          # the older handshake

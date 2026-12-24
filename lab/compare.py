@@ -72,7 +72,7 @@ def differences(first: Path, second: Path) -> tuple[list[tuple[str, str, str]], 
     """(name, in the first, in the second): the choices that differ, and all that came of them."""
     (one, came), (other, came_other) = read(first), read(second)
     chosen = [
-        (choice.title, choice.options[one[name]], choice.options[other[name]])
+        (choice.title, choice.says(one[name]), choice.says(other[name]))
         for name, choice in CHOICES.items()
         if one[name] != other[name]
     ]

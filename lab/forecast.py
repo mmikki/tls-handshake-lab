@@ -4,7 +4,10 @@ server's certificate isn't among them, as that choice says so itself."""
 
 from __future__ import annotations
 
-from scenario import CIPHERS, GROUPS, NO_ALPN, NO_SNI, SUITES, UNSAID, VERSIONS, agreed
+import datetime
+
+from certificates import names_served
+from scenario import CIPHERS, GROUPS, NO_ALPN, NO_SNI, SUITES, VERSIONS, agreed, wanted
 
 CURVES = {"p256": "secp256r1", "p384": "secp384r1"}  # an ECDSA key's curve, by its name as a group
 
@@ -16,13 +19,11 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
     if not tls:
         offered, taken = VERSIONS[setup["tls"]], VERSIONS[setup["server_tls"]]
         found["versions"] = f"No version of TLS in common: the client offers {offered}, and the server takes {taken}."
-    if setup["sni"] == "other.example":
-        found["host"] = "The client asks for other.example, and the server doesn't have that host."
-    if setup["sni"] == NO_SNI and not setup["psk"] and setup["names"] == "own" and not setup["checks"]:
-        found["name"] = (
-            "The client doesn't say which host it wants, so the server sends the certificate of its first one. "
-            f"That doesn't name {UNSAID}, and the client checks the name."
-        )
+    hosts = setup["hosts"].split(",")
+    if setup["sni"] not in (NO_SNI, *hosts):
+        found["host"] = f"The client asks for {setup['sni']}, and the server doesn't have that host."
+    elif not setup["psk"] and not setup["checks"] and setup["broken"] != "wrong-name":
+        found |= name_conflict(setup, hosts)
     offered, spoken = setup["alpn"].split(","), setup["server_alpn"].split(",")
     if setup["alpn"] != NO_ALPN and not set(offered) & set(spoken):
         found["alpn"] = (
@@ -50,9 +51,37 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
             f"The server's key is on the curve {curve}, which isn't among the client's groups. In TLS 1.2 those are for "
             "the certificate's key too, so the client refuses it."
         )
+    today = datetime.datetime.now(datetime.UTC).date().isoformat()  # as text, such dates sort by time
+    if setup["checks"] != "nothing" and setup["valid_from"] > today:
+        found["dates"] = f"The server's certificate isn't valid before {setup['valid_from']}."
+    if setup["checks"] != "nothing" and "" < setup["valid_until"] < today:
+        found["dates"] = f"The server's certificate was valid until {setup['valid_until']} only."
     if setup["client_auth"] == "required":
         found |= client_conflicts(setup, server_groups)
     return found
+
+
+def covers(name: str, host: str) -> bool:
+    """Whether a certificate's name is for a host. A * stands for its first part."""
+    name = name.lower()
+    return name == host or (name.startswith("*.") and name[2:] == host.partition(".")[2])
+
+
+def name_conflict(setup: dict[str, str], hosts: list[str]) -> dict[str, str]:
+    """Why the certificate that the server sends isn't for the host that the client wants."""
+    host = wanted(setup)
+    sent_for = hosts[0] if setup["sni"] == NO_SNI else host
+    names = names_served(setup["names"], tuple(hosts))[sent_for]
+    if any(covers(name, host) for name in names or [setup["subject"] or sent_for]):
+        return {}
+    why = (
+        f"The server's certificate is for {listed(list(names))}, "
+        if names
+        else (f"The server's certificate has no list of names, and its subject is {setup['subject'] or sent_for}, ")
+    )
+    if setup["sni"] == NO_SNI:
+        why = "The client doesn't say which host it wants, so the server sends the certificate of its first one. " + why
+    return {"name": f"{why}not for {host}, and the client checks the name."}
 
 
 def key_conflicts(setup: dict[str, str], common: set[str]) -> dict[str, str]:

@@ -110,12 +110,25 @@ def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
     assert not [e for e in timeline if e["event"] == "lab.done"]
     program = stuck.removeprefix("lab-")
     (late,) = find(timeline, "lab.timeout", program)
-    assert late["seconds"] == 3 and began + 3 < late["t"] < time.monotonic()
+    assert late["seconds"] == 3 and began + 3 - runner.EARLY < late["t"] < time.monotonic()
     assert f"{program}: stopped after 3 seconds" in facts(timeline)["The outcome"]
     page = (directory / "handshake.html").read_text()
     assert '"outcome":"failed"' in page and "stopped: out of time" in page and "the lab stopped it" in page
     left = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True)
     assert directory.name not in left.stdout
+
+
+@pytest.mark.parametrize("took, counts", [(2.0, False), (2.6, False), (2.75, True), (3.0, True), (8.0, True)])
+def test_a_limit_that_ends_a_little_early_still_counts(monkeypatch, took, counts):
+    """Podman's timer can be up to a quarter of a second early."""
+    asked = time.monotonic()
+    ended = time.time() + took
+    done = subprocess.CompletedProcess([], 0, stdout=f"{ended * 1000:.0f}\n")
+    monkeypatch.setattr(runner.subprocess, "run", lambda *_, **__: done)
+    monkeypatch.setattr(runner, "TIMEOUT", 3)
+    late = runner.stopped("a container", asked)
+    assert (late is not None) == counts
+    assert not counts or late == pytest.approx(asked + took, abs=0.05)
 
 
 def test_only_the_program_that_hangs_was_stopped(monkeypatch):

@@ -63,6 +63,17 @@ def submit(lab, setup, **headers):
     return ask(lab, "POST", "/run", urllib.parse.urlencode(setup), **headers)
 
 
+def on_the_page(text):
+    """The setup that the form shows, and would send."""
+    found = {}
+    for name in web.CHOICES:
+        shown = re.search(rf'<select id="{name}".*?</select>', text)
+        chosen = re.findall(r'<option value="([^"]*)" selected>', shown[0]) if shown else []
+        written = re.findall(rf'<input type="(?:text|date)" id="{name}(?:-own)?"[^>]* value="([^"]*)"', text)
+        found[name] = "".join(filter(None, written)) or "".join(chosen)
+    return found
+
+
 def test_the_page_offers_each_choice_with_its_explanation(lab):
     answer, text = ask(lab, "GET", "/")
     assert answer.status == 200
@@ -77,8 +88,7 @@ def test_a_lesson_fills_the_form(lab, preset):
     setup = web.DEFAULTS | preset[2]
     assert web.read_setup(web.query(setup)[1:]) == setup
     _, text = ask(lab, "GET", "/" + web.query(setup))
-    selected = re.findall(r'<option value="([^"]*)" selected>', text)
-    assert selected == [setup[name] for name in web.CHOICES]
+    assert on_the_page(text) == setup
     assert text.count("aria-current") == 1
 
 
@@ -125,6 +135,10 @@ def test_another_name_for_this_address_is_refused(lab, no_runs, method):
         {"volume": "/"},
         {"alpn": "hello/2\n"},
         {"sni": ""},
+        {"sni-own": "<script>"},
+        {"hosts-own": "shop.example,--privileged"},
+        {"key-own": "p256"},  # a choice without a value of one's own
+        {"valid_from": "tomorrow"},
     ],
     ids=str,
 )
@@ -176,6 +190,26 @@ def test_the_certificate_choices_reach_the_run(lab, monkeypatch):
     assert asked[0][0] == web.DEFAULTS | {
         "key": "rsa3072", "ca_key": "p384", "intermediates": "2", "names": "both", "broken": "expired"
     }  # fmt: skip
+
+
+def test_a_value_of_one_s_own_reaches_the_run_and_comes_back_to_the_page(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(web, "run", lambda *a: asked.append(a) or (None, []))
+    own = {"hosts": "www.my.example,my.example", "sni": "www.my.example", "names": "*.my.example,my.example",
+           "subject": "My Own Server", "valid_from": "2020-01-01", "valid_until": "2099-12-31"}  # fmt: skip
+    form = {"sni": "api.example", "sni-own": " www.my.example ", "hosts-own": "www.my.example, my.example",
+            "names": "own", "names-own": own["names"], "subject": "My Own Server",
+            "valid_from": "2020-01-01", "valid_until": "2099-12-31"}  # fmt: skip
+    start(lab, form)
+    assert asked[0][0] == web.DEFAULTS | own
+    _, text = ask(lab, "GET", "/" + web.query(asked[0][0]))
+    assert on_the_page(text) == web.DEFAULTS | own
+    assert text.count("selected>your own, below") == 3  # the hosts, the SNI and the names
+    # Emptied again, the field leaves what is selected, which is the default.
+    start(
+        lab, own | {name: web.DEFAULTS[name] for name in ("hosts", "sni", "names")} | {"hosts-own": "", "sni-own": " "}
+    )
+    assert {asked[1][0][name] == web.DEFAULTS[name] for name in ("hosts", "sni", "names")} == {True}
 
 
 def test_choices_that_do_not_fit_together_are_explained(lab, no_runs):
@@ -292,7 +326,7 @@ def test_a_setup_that_cannot_work_is_run_once_the_page_has_said_so(lab, monkeypa
     where, _, fragment = answer.headers["Location"].partition("#")
     assert answer.status == 303 and not asked
     _, text = ask(lab, "GET", where)
-    assert re.findall(r'<option value="([^"]*)" selected>', text) == [setup[name] for name in web.CHOICES]
+    assert on_the_page(text) == setup
     (reason,), shown = warned(text)
     assert f'id="{fragment}"' in text and "No cipher in common" in reason and "AES-128-GCM" in reason
     submit(lab, setup | {"warned": shown})

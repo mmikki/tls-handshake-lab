@@ -73,10 +73,13 @@ def client_hello(f: dict, tls13: bool) -> dict:
             f"\n\nSNI (server_name) says which host it wants, {f['sni']}, as one server may hold certificates for many."
         )
     else:
+        first, _, others = f.get("hosts", "").partition(", ")
         text += "\n\nThere is no SNI (server_name) in it, so the server isn't told which host the client wants." + (
-            " It can only answer as its default. Here, that is shop.example."
+            f" This one has only {first}."
+            if not others
+            else f" It can only answer as its default. Here, that is {first}."
             if f.get("by_key")
-            else " One with several certificates can only send its default. Here, that is shop.example's."
+            else f" One with several certificates can only send its default. Here, that is {first}'s."
         )
     if "alpn" in f:
         text += (
@@ -275,9 +278,15 @@ def certificate(f: dict, tls13: bool) -> dict:
     if f.get("names"):
         text += f"\n\nThe server's own certificate names the hosts it is for: {f['names']}."
         if "*" in f["names"]:
-            text += " The * stands for one label, so it covers shop.example but not www.shop.example."
+            base = next(name for name in f["names"].split(", ") if "*" in name).removeprefix("*.")
+            text += f" The * stands for one label, so *.{base} covers shop.{base} but not www.shop.{base}."
         elif "," in f["names"]:
             text += " One certificate can name several, and anyone who gets it sees them all."
+    elif f.get("names") == "":
+        text += (
+            "\n\nIt has no list of the hosts it is for (subjectAltName). A name in the subject is meant for people to read: a "
+            "client shouldn't look for the host there, though older ones did."
+        )
     text += f" The keys, in the same order: {f.get('keys')}.\n\n"
     text += (
         "In TLS 1.3 it is encrypted, so who the server is can't be read here."
@@ -577,6 +586,15 @@ def certificate_check(e: dict) -> dict:
             "the clock: a device that has lost the time refuses good certificates, or takes old ones.",
             (5280, "4.1.2.5"), (5280, "6.1.3"),
         )  # fmt: skip
+    if e["check"] == "name" and says.startswith("CN="):
+        return about(
+            f"The client wants {wanted}. The certificate has no list of names (subjectAltName), so Mbed TLS looks at its "
+            f"subject instead: {says}. "
+            + ("That is the host, so Mbed TLS takes it." if good else "That isn't the host.")
+            + "\n\nLong ago the subject was the only place for a host's name. RFC 9525 tells clients not to look there any "
+            "more, and browsers don't, so they would refuse this certificate.",
+            (9525, "6"), (5280, "4.2.1.6"),
+        )  # fmt: skip
     if e["check"] == "name":
         return about(
             f"The client wants {wanted}, and the certificate is for {says or 'no host'}. "
@@ -822,7 +840,9 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             if e["chosen"]
             else f"The client asked for {e['asked']}, and the server has no certificate for it."
         )
-        return about(f"{text} Its hosts are {e['hosts'].replace(', ', ' and ')}.", (6066, "3"))
+        many = ", " in e["hosts"]
+        hosts = f"{'Its hosts are' if many else 'Its only host is'} {e['hosts'].replace(', ', ' and ')}"
+        return about(f"{text} {hosts}.", (6066, "3"))
     if kind == "lab.psk":
         return about(
             f"The {e['program']} was given this key beforehand, and it is for {e['identity']}. Whoever has it can pose as either "
