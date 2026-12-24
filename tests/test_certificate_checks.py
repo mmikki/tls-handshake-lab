@@ -75,7 +75,12 @@ def test_what_was_found_is_what_the_certificate_says(choices):
     issued = x509.load_pem_x509_certificate((directory / "certs" / "api.example.crt").read_bytes())
     found = {e["check"]: e["found"] for e in find(timeline, "cert.check", "client") if e["depth"] == 0}
     minute = "%Y-%m-%d %H:%M"
-    assert found["dates"] == f"{issued.not_valid_before_utc:{minute}} to {issued.not_valid_after_utc:{minute}}"
+    # In UTC either way: the names without it are the only ones before cryptography 42, and deprecated since.
+    start, end = (
+        getattr(issued, f"{name}_utc" if hasattr(issued, f"{name}_utc") else name)
+        for name in ("not_valid_before", "not_valid_after")
+    )
+    assert found["dates"] == f"{start:{minute}} to {end:{minute}}"
     names = issued.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     assert found["name"] == ", ".join(names.get_values_for_type(x509.DNSName))
     usage = issued.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
