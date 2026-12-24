@@ -611,7 +611,7 @@ def test_what_a_killed_run_left_is_removed_by_a_later_one(monkeypatch):
         subprocess.run(["podman", "stop", "--time", "0", client, server], check=True, capture_output=True)
         runner.clear_left_over()
         assert there(server) and there(client)  # it may be of a run that is going on
-        time.sleep(1.1)
+        time.sleep(2.1)  # Podman rounds the limit to whole seconds
         monkeypatch.setattr(runner, "LEFT_OVER", "1s")
         run()
         assert [there(c) for c in (server, client, another, running)] == [False, False, True, True]
