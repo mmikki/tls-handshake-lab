@@ -186,6 +186,7 @@ upstream. The tests expect them, so an update that fixes one will show.
 1. **Messages, key schedule and records need no patch.** The lab decodes the
    messages' bytes itself.
 2. **The debug texts are tied to the pinned release.** The tests are there to
-   fail when a new release changes the ones that are read.
+   fail when a new release changes the ones that are read, and
+   [the guide](moving-mbedtls.md) says how to move.
 3. **Not looked at yet:** early data, and a pre-shared key without a fresh
    key exchange.

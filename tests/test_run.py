@@ -126,6 +126,31 @@ def test_the_two_have_no_route_outside(monkeypatch):
     assert [e["text"] for e in find(timeline, "lab.text", "client")] == ["lo"]
 
 
+def test_the_containers_have_no_privileges(monkeypatch):
+    """SEC-4: what the kernel says of a program in each, and what it can write."""
+    container = runner.container
+
+    def looks(name, network, certs, *command):
+        look = (
+            "exec >&2; grep -E '^(Uid|Cap...|NoNewPrivs):' /proc/self/status; "
+            "for m in / /certs; do awk -v m=$m '$2 == m { print m \":\" substr($4, 1, 2) }' /proc/mounts; done; "
+            "echo 'lab.listening:\"lab.listening\"'; exec sleep 2"  # so that the client can join the server's network
+        )
+        return container(name, network, certs, "sh", "-c", look)
+
+    monkeypatch.setattr(runner, "container", looks)
+    _, timeline = run()
+    for program in ("client", "server"):
+        lines = (e["text"].partition(":") for e in find(timeline, "lab.text", program))
+        told = {key: value.split() for key, _, value in lines}
+        assert "0" not in told["Uid"] and told["NoNewPrivs"] == ["1"]
+        capabilities = [value for key, value in told.items() if key.startswith("Cap")]
+        assert len(capabilities) == 5 and {int(value[0], 16) for value in capabilities} == {0}
+        assert told["/"] == told["/certs"] == ["ro"]
+    rootless = ["podman", "info", "--format", "{{.Host.Security.Rootless}}"]
+    assert subprocess.run(rootless, capture_output=True, text=True, check=True).stdout.strip() == "true"
+
+
 def test_a_run_needs_no_network():
     """QUA-2: the whole lab, Podman too, where the computer has only an
     unconnected loopback, as if every cable and radio were off."""

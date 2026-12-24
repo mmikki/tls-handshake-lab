@@ -11,6 +11,7 @@ from causes import causes
 from messages import messages
 from scenario import CHOICES, load
 
+FORMAT = 1  # of the events, as docs/events.md says; src/lab.h has it too
 NOT_REACHED = "it didn't get that far"
 
 
@@ -64,8 +65,12 @@ def facts(timeline: list[dict]) -> dict[str, str]:
 
 def read(directory: Path) -> tuple[dict[str, str], dict[str, str]]:
     """A run's setup, and what came of it."""
-    events = (directory / "events.jsonl").read_text().splitlines()
-    return load((directory / "setup.json").read_bytes()), facts([json.loads(line) for line in events])
+    timeline = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
+    # A run from before the format had a number has none, and is read as the first.
+    if other := {e["format"] for e in timeline if e["event"] == "lab.started"} - {FORMAT}:
+        found = ", ".join(map(str, sorted(other)))
+        raise ValueError(f"The run's events are of format {found}, and this lab reads {FORMAT}.")
+    return load((directory / "setup.json").read_bytes()), facts(timeline)
 
 
 def differences(first: Path, second: Path) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:

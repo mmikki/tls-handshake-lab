@@ -12,6 +12,12 @@
 
 #define LAB_MAX_ALPN 8
 
+/* The version of the events' format, as docs/events.md says when it changes. */
+#define LAB_FORMAT 1
+
+/* The first event: the format, and the release of Mbed TLS that this is. */
+void lab_started(void);
+
 /* lab_event("tls.sni", "name", name, "found", "yes", NULL): string fields. */
 void lab_event(const char *event, ...);
 

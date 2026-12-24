@@ -23,7 +23,8 @@ says why before you run them. A setup can be saved as a file, shared and run aga
 runs can be shown side by side, such as the same setup in TLS 1.2 and 1.3.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
 TLS shows of a handshake, and what needed a patch, is in
-[docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md).
+[docs/what-mbedtls-shows.md](docs/what-mbedtls-shows.md). Moving to another
+release of it is in [docs/moving-mbedtls.md](docs/moving-mbedtls.md).
 
 ## Try it
 

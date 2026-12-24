@@ -302,6 +302,19 @@ def test_a_run_of_another_version_of_the_lab_is_explained(lab, tmp_path, monkeyp
         assert answer.status == 400 and "another version" in text
 
 
+@pytest.mark.parametrize("version, status", [("", 200), ('"format": 1, ', 200), ('"format": 2, ', 400)])
+def test_a_run_with_events_of_another_format_is_explained(lab, tmp_path, monkeypatch, version, status):
+    ident = "20260101-000000-00000000"
+    (tmp_path / ident).mkdir(parents=True)
+    started = f'{{"program": "server", {version}"event": "lab.started", "t": 1.0}}\n' if version else ""
+    (tmp_path / ident / "events.jsonl").write_text(started)
+    (tmp_path / ident / "handshake.html").write_text("")
+    (tmp_path / ident / "setup.json").write_text(web.dump(web.DEFAULTS))
+    monkeypatch.setattr(web, "RUNS", tmp_path)
+    answer, text = ask(lab, "GET", f"/compare/{ident}/{ident}")
+    assert answer.status == status and ("events are of format 2" in text) == (status == 400)
+
+
 def test_a_run_s_capture_can_be_saved(lab):
     where = urllib.parse.urlsplit(start(lab, {})[0].headers["Location"]).path
     link = re.search(r'href="([^"]+)">Open in Wireshark', ask(lab, "GET", where)[1])[1]

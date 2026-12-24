@@ -4,7 +4,11 @@ Each run keeps what its client and server recorded in
 `runs/<run>/events.jsonl`: one JSON object a line, in the order of their
 times. `tests/test_events.py` fails if this page and the runs differ.
 
-The format has no version number yet (QUA-4), and can change with the lab.
+**The format is version 1.** Each program's first event, `lab.started`, says
+so. The number goes up when an event or a field is removed or renamed, or means
+something else. New events and fields don't change it, so skip those that you
+don't know. Runs from before 2026-12-24 have no number, and are read as version
+1. The texts in `mbedtls.debug` aren't part of the format: they are Mbed TLS's.
 
 ## Fields of every event
 
@@ -55,6 +59,7 @@ wrong; `problems` is the same in words.
 
 | Event | Fields | When |
 |---|---|---|
+| `lab.started` | `format`, `mbedtls` | The program has begun. `format` is a number, the version of this format, and `mbedtls` the release that it was built with, such as `4.1.2` |
 | `lab.listening` | `port`, `hosts` | The server is ready for the client. `hosts` are the names it serves, its default first |
 | `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by |
 | `lab.forgot` | | The server has emptied its memory of TLS 1.2's sessions |
