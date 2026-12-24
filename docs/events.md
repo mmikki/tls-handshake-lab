@@ -77,6 +77,9 @@ for the release that the lab pins.
 each secret, what it is made from, and with which label. `tls.secret` above
 has only those that Wireshark needs.
 
+`lab/records.py` reads the TLS records from them, for the diagram too: each
+with its type, its length, what it holds, and which keys it was encrypted with.
+
 `lab/choices.py` puts together what each side chose and from what, for the
 diagram: the version, the cipher suite, the group, the application protocol and
 the signature. It takes the other side's offer and the choice from the messages,

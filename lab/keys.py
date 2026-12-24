@@ -69,6 +69,17 @@ def dumps(events: list[dict]) -> Iterator[tuple[float, str, bytes | str]]:
             yield e["t"], "", e["text"]
 
 
+def connections(timeline: list[dict], program: str) -> list[list[dict]]:
+    """What `program`'s Mbed TLS said, for each of its connections."""
+    found: list[list[dict]] = [[]]
+    for e in timeline:
+        if e["program"] == program and e["event"] == "lab.reconnect":
+            found.append([])
+        elif e["program"] == program and e["event"] == "mbedtls.debug":
+            found[-1].append(e)
+    return found
+
+
 def split(block: bytes, key: int, least: int, iv: int) -> dict[str, str]:
     """TLS 1.2's key block, cut into its parts (RFC 5246, 6.3). A record of
     `least` bytes holds only a tag of 16, and the part of the nonce that is
@@ -85,13 +96,7 @@ def keys(timeline: list[dict], program: str) -> list[dict]:
     """The secrets that `program` derived, in order: `tls.keys` for those that
     records are encrypted with, and `tls.derived` for those they come from."""
     found: list[dict] = []
-    connections: list[list[dict]] = [[]]
-    for e in timeline:
-        if e["program"] == program and e["event"] == "lab.reconnect":
-            connections.append([])
-        elif e["program"] == program and e["event"] == "mbedtls.debug":
-            connections[-1].append(e)
-    for number, events in enumerate(connections, 1):
+    for number, events in enumerate(connections(timeline, program), 1):
         parts: dict[str, dict[str, str]] = {name: {} for name in LABELS}
         block = b""
 

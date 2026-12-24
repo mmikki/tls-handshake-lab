@@ -26,6 +26,9 @@ ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40:
           109: "missing_extension", 112: "unrecognized_name", 115: "unknown_psk_identity", 116: "certificate_required",
           120: "no_application_protocol"}  # fmt: skip
 
+# What Mbed TLS says before it writes a record, and the type of what is in it.
+WRITES = {"=> write handshake message": HANDSHAKE, "=> send alert message": ALERT, "=> write": DATA}
+
 _DUMP = re.compile(r"dumping '(.*)' \((\d+) bytes\)$")
 _HEX = re.compile(r"[0-9a-f]{4}:  ((?:[0-9a-f]{2} )+)")
 
@@ -94,12 +97,8 @@ class Reader:
             self._dumped(began, name, data)
 
     def _text(self, t: float, text: str) -> None:
-        if text == "=> write handshake message":
-            self.writing = HANDSHAKE
-        elif text == "=> send alert message":
-            self.writing = ALERT
-        elif text == "=> write":
-            self.writing = DATA
+        if text in WRITES:
+            self.writing = WRITES[text]
         elif text == "=> decrypt buf" and self.clear is not None:
             # TLS 1.2 shows an encrypted record's type; 1.3 hides it.
             self.reading, self.unread, self.clear = self.clear[2], self.clear, None

@@ -15,7 +15,7 @@ import struct
 import time
 from pathlib import Path
 
-from keys import dumps
+from keys import connections, dumps
 
 CAPTURE, KEYS = "capture.pcapng", "keys.log"
 COMMENT = (
@@ -31,21 +31,15 @@ RAW_IP = 101  # the link type of packets that begin with IP
 
 def sent(timeline: list[dict]) -> list[list[tuple[float, str, bytes]]]:
     """For each connection, (time, program, record) of each record sent."""
-    connections: list[list[tuple[float, str, bytes]]] = []
+    found: list[list[tuple[float, str, bytes]]] = []
     for program in ("client", "server"):
-        lines: list[list[dict]] = [[]]
-        for e in timeline:
-            if e["program"] == program and e["event"] == "lab.reconnect":
-                lines.append([])
-            elif e["program"] == program and e["event"] == "mbedtls.debug":
-                lines[-1].append(e)
-        for number, events in enumerate(lines):
-            if number == len(connections):
-                connections.append([])
-            connections[number] += [
+        for number, events in enumerate(connections(timeline, program)):
+            if number == len(found):
+                found.append([])
+            found[number] += [
                 (t, program, data) for t, name, data in dumps(events) if name == "output record sent to network"
             ]
-    return [sorted(records, key=lambda r: r[0]) for records in connections if records]
+    return [sorted(records, key=lambda r: r[0]) for records in found if records]
 
 
 def key_log(timeline: list[dict]) -> str:

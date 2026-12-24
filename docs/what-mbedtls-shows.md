@@ -26,7 +26,7 @@ certificate's chain was refused.
 | TLS-6 certificate checks | The chain, and each certificate's result with its flags | **Which check failed, when the flag is "not trusted"** (below) |
 | TLS-7 alerts | Each alert sent and received, with level and number, and the error that led to it | The link from the check to the alert, which is only in the order of the events. The lab finds it, by Mbed TLS's rules for which alert to send (`lab/causes.py`) |
 | TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The four traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
-| TLS-9 records | Each record's type, length and bytes, and when each side switches keys | Nothing |
+| TLS-9 records | Each record's type, length and bytes, and when each side switches keys | The record's number under its keys isn't printed. The lab counts it (`lab/records.py`) |
 
 `lab/messages.py` rebuilds the messages from the debug output, and
 `lab/fields.py` decodes them. `lab/keys.py` reads the key schedule from it, and
