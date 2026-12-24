@@ -8,7 +8,7 @@ from conftest import each_version, find, run
 from fields import decode
 from keys import keys
 from messages import messages
-from report import for_the_lab, sequence
+from report import CHOICES, KEYS, for_the_lab, sequence
 
 SIGNED = {"Certificate", "CertificateVerify", "CertificateRequest"}
 
@@ -126,7 +126,7 @@ def test_a_message_cut_short_is_refused(tls):
 def test_the_diagram_shows_the_keys_and_the_look_up(tls, psk, good):
     directory, timeline = run(tls=tls, psk=psk)
     steps = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]
-    shown = {(s["source"], s["label"]): s for s in steps if s["kind"] == "note" and s["group"] == ""}
+    shown = {(s["source"], s["label"]): s for s in steps if s["kind"] == "note" and s["group"] in ("", CHOICES, KEYS)}
     for program, (identity, key) in held(timeline).items():
         assert shown[program, f"has a key for {identity}"]["detail"] == key[:16] + "\u2026"
     assert (shown["server", "a key for device-1?"]["style"] == "dut") == good

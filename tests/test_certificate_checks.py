@@ -5,7 +5,7 @@ import pytest
 from conftest import each_version, find, run
 from cryptography import x509
 from cryptography.x509.oid import ExtendedKeyUsageOID
-from report import for_the_lab, sequence
+from report import CHECKS, for_the_lab, sequence
 
 LEAF, MIDDLE, ROOT, DEVICE = "CN=api.example", "CN=Lab Intermediate", "CN=Lab Root", "CN=device-1"
 USES = {ExtendedKeyUsageOID.SERVER_AUTH: "servers", ExtendedKeyUsageOID.CLIENT_AUTH: "clients"}
@@ -129,17 +129,15 @@ def test_a_second_connection_with_a_ticket_checks_nothing():
 
 
 @each_version
-def test_the_diagram_shows_the_checks_that_tell_something(tls):
-    """The routine ones, of strength and curve, are there on request."""
+def test_the_diagram_shows_every_check_on_request(tls):
     drawn = [s for s in steps(run(tls=tls)[0]) if of_a_check(s)]
-    shown = [s["label"] for s in drawn if s["group"] == ""]
-    assert shown == [
-        "Lab Root: valid now?", "Lab Intermediate: valid now?", "api.example: valid now?",
-        "api.example: for api.example?", "api.example: meant for servers?",
-    ]  # fmt: skip
-    hidden = [s["label"] for s in drawn if s["group"] != ""]
     curve = ["api.example: its curve taken?"] if tls == "1.2" else []
-    assert hidden == ["Lab Intermediate: strong enough?", "api.example: strong enough?", *curve]
+    assert sorted(s["label"] for s in drawn) == sorted([
+        "Lab Root: valid now?", "Lab Intermediate: valid now?", "api.example: valid now?",
+        "Lab Intermediate: strong enough?", "api.example: strong enough?",
+        "api.example: for api.example?", "api.example: meant for servers?", *curve,
+    ])  # fmt: skip
+    assert {s["group"] for s in drawn} == {CHECKS}
     assert all(s["about"]["text"] and s["about"]["links"] for s in drawn)
 
 

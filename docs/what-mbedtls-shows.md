@@ -13,13 +13,14 @@ certificate's chain was refused.
   a side for one TLS 1.3 handshake. It is text for people, not an interface.
 - **The callbacks:** certificate verification, key export and SNI.
 - **The state,** read between steps of `mbedtls_ssl_handshake_step`. It is a
-  private field.
+  private field. Its names come from `mbedtls_ssl_states_str`, which the library
+  has for its debug output, and declares only in a header it doesn't install.
 
 ## What each requirement gets
 
 | Requirement | Without a patch | Missing |
 |---|---|---|
-| TLS-3 states | Each step, on both sides, as our own event | Nothing |
+| TLS-3 states | Each step, on both sides, as our own event, with the states' names | Nothing |
 | TLS-4 messages | Every message's bytes in plaintext, both directions, from the dumps made before encryption and after decryption | The fields must be decoded from the bytes, by the lab |
 | TLS-5 decisions | What was chosen: version, cipher suite, group and signature algorithm in the debug output, SNI in our callback, ALPN from the API. What it was chosen from: the ClientHello, and the lists in Mbed TLS's settings (`tls.settings`) | The reason a candidate was passed over is given for some choices only. The lab tells the rule instead |
 | TLS-6 certificate checks | The chain, and each certificate's result with its flags | **Which check failed, when the flag is "not trusted"** (below) |

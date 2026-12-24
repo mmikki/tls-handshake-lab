@@ -652,12 +652,74 @@ def certificate_checked(e: dict) -> dict:
     )
 
 
+# What Mbed TLS does in each state that has to do with a message: whose it is,
+# and which. The others are in WORK. A state may find that there is none.
+STATES = {
+    "CLIENT_HELLO": ("client", "ClientHello"),
+    "HELLO_RETRY_REQUEST": ("server", "HelloRetryRequest"),
+    "SERVER_HELLO": ("server", "ServerHello"),
+    "ENCRYPTED_EXTENSIONS": ("server", "EncryptedExtensions"),
+    "CERTIFICATE_REQUEST": ("server", "CertificateRequest"),
+    "SERVER_CERTIFICATE": ("server", "Certificate"),
+    "SERVER_KEY_EXCHANGE": ("server", "ServerKeyExchange"),
+    "SERVER_HELLO_DONE": ("server", "ServerHelloDone"),
+    "CLIENT_CERTIFICATE": ("client", "Certificate"),
+    "CLIENT_KEY_EXCHANGE": ("client", "ClientKeyExchange"),
+    "CERTIFICATE_VERIFY": ("client", "CertificateVerify"),  # in TLS 1.3 the server's
+    "CLIENT_CERTIFICATE_VERIFY": ("client", "CertificateVerify"),
+    "CLIENT_CHANGE_CIPHER_SPEC": ("client", "ChangeCipherSpec"),
+    "CLIENT_CCS_BEFORE_2ND_CLIENT_HELLO": ("client", "ChangeCipherSpec"),
+    "CLIENT_CCS_AFTER_SERVER_FINISHED": ("client", "ChangeCipherSpec"),
+    "SERVER_CHANGE_CIPHER_SPEC": ("server", "ChangeCipherSpec"),
+    "SERVER_CCS_AFTER_SERVER_HELLO": ("server", "ChangeCipherSpec"),
+    "SERVER_CCS_AFTER_HELLO_RETRY_REQUEST": ("server", "ChangeCipherSpec"),
+    "CLIENT_FINISHED": ("client", "Finished"),
+    "SERVER_FINISHED": ("server", "Finished"),
+}
+# These have no message in some handshakes, and Mbed TLS passes through them all the same.
+MAYBE = {"CERTIFICATE_REQUEST", "SERVER_CERTIFICATE", "CLIENT_CERTIFICATE", "CERTIFICATE_VERIFY",
+         "CLIENT_CCS_AFTER_SERVER_FINISHED", "SERVER_CCS_AFTER_SERVER_HELLO"}  # fmt: skip
+SURE = {"SERVER_CERTIFICATE", "CERTIFICATE_VERIFY"}  # but TLS 1.3 comes to these only for a message
+WORK = {
+    "FLUSH_BUFFERS": "it sends whatever is still waiting to go out.",
+    "HANDSHAKE_WRAPUP": "it puts the handshake's own data away, and keeps what the connection needs.",
+    "HANDSHAKE_OVER": "nothing is left to do, and the connection is ready for the program's data.",
+    "TLS1_3_NEW_SESSION_TICKET": "the handshake is over, and the server can send the client a ticket for another time.",
+}
+
+
+def state(e: dict, tls13: bool) -> dict:
+    """What a side goes on to when Mbed TLS moves from one state to another."""
+    name = e["entered"]
+    if name in STATES:
+        whose, message = STATES[name]
+        if name == "CERTIFICATE_VERIFY" and tls13:
+            whose = "server"
+        work = f"it {'sends' if whose == e['program'] else 'waits for'} the {whose}'s {message}"
+        work = work.replace(f"sends the {whose}'s", "sends its")
+        work += ", if this handshake has one." if name in MAYBE and not (tls13 and name in SURE) else "."
+        if name == "SERVER_HELLO" and tls13 and e["program"] == "client":
+            work += " The first time, a HelloRetryRequest can come in its place."
+        if name == "SERVER_CHANGE_CIPHER_SPEC" and not tls13:
+            work += " A ticket comes just before it, if the server gives one."
+    else:
+        work = WORK.get(name, "Mbed TLS has no more to say about it than its name.")
+    return about(
+        f"The {e['program']}'s Mbed TLS is done with {e['left']}, and goes on to {name}: {work}\n\nMbed TLS works through a "
+        "handshake in states, and each step does the work of one. The names are its own. TLS fixes the order of the "
+        "messages, not how a library keeps count of them.",
+        *([(8446, "A.1" if e["program"] == "client" else "A.2")] if tls13 else [(5246, "7.3")]),
+    )
+
+
 def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str = "") -> dict | None:
     """What one of the programs' own events means, or None. `certificate_asked`
     is whether the server asked the client for one on this connection, and
     `forgotten` what showed who the client was on the one that this goes on
     from, a certificate or a key, if this one goes on from another."""
     kind = e["event"]
+    if kind == "tls.state":
+        return state(e, tls13)
     if kind == "lab.reconnect":
         text = "The first connection is closed. The client opens another one"
         if e.get("with") == "nothing":

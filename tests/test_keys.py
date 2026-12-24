@@ -9,7 +9,7 @@ from conftest import each_version, find, run
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from keys import dumps, keys
 from messages import messages
-from report import for_the_lab, sequence
+from report import KEYS, for_the_lab, sequence
 
 HASHES = {"aes128": "sha256", "aes256": "sha384", "chacha20": "sha256"}
 
@@ -165,19 +165,20 @@ def test_wireshark_s_secrets_are_the_same(tls):
 
 @each_version
 @pytest.mark.parametrize("resume", ["", "yes", "lost", "id"])
-def test_the_diagram_shows_the_keys_and_on_request_the_secrets(tls, resume):
+def test_the_diagram_shows_the_keys_and_the_secrets(tls, resume):
     directory, timeline = run(tls=tls, resume=resume)
     steps = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]
     derived = [s for s in steps if s["record"]["attributes"].get("event") in ("tls.keys", "tls.derived")]
     assert len(derived) == sum(len(keys(timeline, p)) for p in ("client", "server"))
     for step in derived:
-        keyed = step["record"]["attributes"]["event"] == "tls.keys"
-        assert step["group"] == ("" if keyed else "events")
+        assert step["group"] == KEYS
         assert step["label"] == step["record"]["attributes"]["name"]
         assert step["about"]["text"] and step["about"]["links"]
         titles = [link["title"] for link in step["about"]["links"]]
         assert any(t.startswith("RFC 8446") for t in titles) == (tls == "1.3")
-    names = [s["label"] for s in derived if s["group"] == "" and s["source"] == "client"]
+    names = [
+        s["label"] for s in derived if s["source"] == "client" and s["record"]["attributes"]["event"] == "tls.keys"
+    ]
     once = ["handshake keys", "application keys"] if tls == "1.3" else ["the connection's keys"]
     assert names == once * (2 if resume else 1)
     ticket_used = [s for s in derived if "from the ticket's secret" in " ".join(s["about"]["text"])]

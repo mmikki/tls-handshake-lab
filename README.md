@@ -12,8 +12,9 @@ certificate check and each derived key, explained, with links to the RFCs.
 
 **Status:** early. A client and a server do a TLS 1.3 or 1.2 handshake and a
 hello world, and the run is drawn as a sequence diagram. Click a step to read
-what it does and why, with links to the RFCs. The keys are there too, and on
-request each secret that they come from. In the web application you
+what it does and why, with links to the RFCs. It starts with the messages and
+whatever went wrong. Tick a box to add the choices, the checks of the
+certificates, the keys and secrets, or the library's own steps. In the web application you
 choose the host name, the protocols, the TLS versions of each side, the ciphers and key
 exchange, the certificates of both sides, with a mistake if you like, and what
 each side checks and whom it trusts, or a key that both have beforehand

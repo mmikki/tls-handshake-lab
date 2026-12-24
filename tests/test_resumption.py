@@ -4,7 +4,7 @@ import pytest
 from compare import facts
 from conftest import each_version, find, run
 from messages import messages
-from report import for_the_lab, sequence
+from report import CHOICES, for_the_lab, sequence
 
 CERTIFICATES = {"Certificate", "CertificateVerify", "ServerKeyExchange", "CertificateRequest", "ClientKeyExchange"}
 
@@ -138,7 +138,7 @@ def test_a_session_that_the_server_remembers_spares_the_certificates():
     assert len(masters(timeline)) == 2 and len(set(masters(timeline))) == 1  # the same master secret
     assert len(find(timeline, "app.answer", "client")) == 2
     steps = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]
-    shown = [(s["label"], s["detail"]) for s in steps if s["kind"] == "note" and s["group"] == ""]
+    shown = [(s["label"], s["detail"]) for s in steps if s["kind"] == "note" and s["group"] in ("", CHOICES)]
     for step in (("keeps the session", given[:16] + "\u2026"), ("connects again", "with the session's ID"),
                  ("a session by this ID?", "it remembers it")):  # fmt: skip
         assert step in shown

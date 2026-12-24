@@ -35,10 +35,23 @@ SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "sig
 
 WITH = {"ticket": "with the ticket", "session id": "with the session's ID", "nothing": "with nothing to go on from"}
 
+# How much a diagram shows (VIS-5). The messages, what went wrong and how it
+# ended are always there. The rest is in four groups, each with a checkbox:
+# they are the harness's own four, in its order, with the lab's words.
+CHOICES, CHECKS, KEYS, INTERNAL = "connections", "events", "logs", "packets"
+DETAIL = {
+    "tls.sni": CHOICES, "tls.choice": CHOICES, "tls.psk": CHOICES, "tls.session": CHOICES,
+    "cert.issuer": CHECKS, "cert.check": CHECKS, "cert.checked": CHECKS,
+    "lab.psk": KEYS, "tls.keys": KEYS, "tls.derived": KEYS,
+    "tls.state": INTERNAL,
+}  # fmt: skip
+
 # The diagram's words for a handshake, in place of those for a device under test.
 WORDS = {
-    "events": "Internal steps, and the secrets that the keys come from",
-    "logs": "Other output",
+    "connections": "Choices, and what they were made from",
+    "events": "Checks of the certificates",
+    "logs": "Keys and secrets",
+    "packets": "Internal steps, such as the library's states",
     "dut": "sent, or decided by one side",
     "infra": "start and end",
     "duration": "took",
@@ -46,6 +59,7 @@ WORDS = {
     "select": "Click a step to read what it does and why, with its fields and bytes.",
     "notes": [
         "Each arrow is one TLS message, and each box is something one side decided or checked. Time runs down.",
+        "The messages, and what went wrong, are always shown. The boxes to tick above the diagram add the rest.",
         "Times are from the clock that both programs share, and count from the first event.",
         "A red arrow with a cross is an alert that ended the handshake.",
         "This page shows secrets on purpose: its keys were made for this run, and are never used again.",
@@ -87,8 +101,8 @@ def choice_label(e: dict) -> str:
 
 
 def caption(e: dict) -> tuple[str, str, bool] | None:
-    """The label and detail of an event that is part of the story, and
-    whether it went well. The others are shown on request."""
+    """The label and detail of an event that the lab has words for, and
+    whether it went well."""
     kind = e.get("event")
     if kind == "cert.issuer":
         tried = f"{common_name(e['candidate'])} ({e['source']}): " if e["candidate"] else ""
@@ -97,8 +111,6 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return f"who issued {common_name(e['subject'])}?", tried + found, good
     if kind == "cert.check":
         good = e["result"] == "good"
-        if good and e["check"] in ("strength", "curve"):
-            return None  # there on request, as the lab's certificates are never too weak
         return check_label(e), e["found"] if good else f"{e['result']}: {e['found'] or 'none'}", good
     if kind == "cert.checked":
         good = not e["flags"]
@@ -132,14 +144,16 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "lab.psk":
         return f"has a key for {e['identity']}", f"{e['key'][:16]}\u2026", True
     if kind == "tls.choice":
-        if e["chosen"] and len(e["details"]["in_common"]) < 2:
-            return None  # there on request: nothing was left to choose
         return choice_label(e), e["chosen"] or "none in common", bool(e["chosen"])
     if kind == "tls.psk":
         good = e["result"] == "known"
         return f"a key for {e['identity']}?", "it has one" if good else "it has none", good
     if kind == "tls.keys":
         return e["name"], f"from the {e['made_from']}", True
+    if kind == "tls.derived":
+        return e["name"], f"from the {e['made_from']}" if "made_from" in e else "", True
+    if kind == "tls.state":
+        return f"goes on to {e['entered']}", f"done with {e['left']}", True
     if kind == "tls.connected":
         return "handshake done", ", ".join(x for x in (e["version"], e["alpn"]) if x), True
     if kind in ("app.request", "app.answer"):
@@ -152,23 +166,20 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
 
 
 def for_the_lab(model: dict) -> dict:
-    """The harness's diagram, in the lab's words: the steps that tell the
-    story are shown from the start."""
+    """The harness's diagram, in the lab's words, and with the lab's groups."""
     for participant in model["participants"]:
         participant["role"] = f"TLS {participant['id']}"
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
     for step in model["steps"]:
+        event = {"program": step["source"], **step["record"]["attributes"]}
         if step["kind"] == "marker":
             step["label"] = step["label"].replace("test function", "run")
-        elif step["kind"] == "note" and (told := caption({"program": step["source"], **step["record"]["attributes"]})):
+        elif step["kind"] == "note" and (told := caption(event)):
             step["label"], step["detail"], good = told
-            step["group"], step["style"] = "", "dut" if good else "rejected"
-        elif step["record"]["attributes"].get("event") == "tls.derived":
-            step["label"] = step["record"]["attributes"]["name"]
-        elif step["record"]["attributes"].get("event") == "tls.choice":
-            step["label"], step["detail"] = (choice_label(e := step["record"]["attributes"]), e["chosen"])
-        elif step["record"]["attributes"].get("event") == "cert.check":
-            step["label"], step["detail"] = (check_label(e := step["record"]["attributes"]), e["found"])
+            step["group"] = DETAIL.get(event["event"], "") if good else ""
+            step["style"] = "dut" if good else "rejected"
+        elif step["group"]:
+            step["group"] = INTERNAL
     return model
 
 
