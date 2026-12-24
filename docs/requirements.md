@@ -1,6 +1,7 @@
 # Requirements
 
-Status: draft, for the owner's review. Nothing is accepted yet.
+Status: accepted by the owner on 2026-12-24, with the limits that the statuses
+name. A requirement that changes later says so here.
 
 ## 1. Purpose
 
@@ -31,10 +32,13 @@ specification's.
 ### In scope
 
 - TLS 1.3 and TLS 1.2, as Mbed TLS implements them, between one client and
-  one server that the project builds.
+  one server that the project builds, and in some lessons an attacker.
 - Certificates, chains and keys made by the project, to the learner's
   choice, including broken ones.
-- SNI, ALPN, mutual TLS, session resumption and HelloRetryRequest.
+- SNI, ALPN, mutual TLS, session resumption, HelloRetryRequest, pre-shared
+  keys and early data.
+- What an attacker can do with a copy of early data, or with a pre-shared key
+  that leaked.
 - A web application to set up and run scenarios, and the reports that
   explain them.
 - Running everything locally in Podman containers.
@@ -56,7 +60,8 @@ specification's.
 |---|---|
 | Scenario | A complete setup: the certificates and keys, the client's and the server's TLS settings, and what the client sends. Saved as one file. |
 | Run | One execution of a scenario: the containers started, the handshake and the hello world exchange, and the records they produced. |
-| Event | One structured record from the instrumented library or the programs: a state change, a message sent or received, a check, a derived key, an alert. |
+| Event | One structured record from the instrumented library or the programs, in the run's `events.jsonl`: a state change, a check, a request, a line of the library's own output. |
+| Step | One thing that a report shows and explains: an event, or what the lab makes of several, such as a message, a choice, a derived key, a record or an alert. |
 | Instrumented Mbed TLS | Mbed TLS, pinned to an upstream release, with this project's logging patches applied. |
 | Report | The HTML page that shows a run as a sequence diagram, with the events explained. |
 
@@ -93,7 +98,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 |---|---|---|---|
 | RUN-1 | M | A run starts a server and a client, each in its own Podman container, on a network of their own with no route outside. The server is a small C program, and so is the client, both on the instrumented Mbed TLS. | done: both on the patched Mbed TLS (`Containerfile`), and all that the two containers share is a loopback of their own (`lab/run.py`, `tests/test_run.py`) |
 | RUN-2 | M | **The hello world exchange:** after the handshake, the client sends a request and the server answers it, in the application protocol that ALPN chose: for example `hello/1` answers a line of text and `hello/2` a JSON object. With no ALPN, the server falls back to one of them, or refuses as the scenario says. The answer names the virtual host that SNI chose. So the learner sees what the two extensions are for, not only that they were sent. | done: with no ALPN the server falls back to `hello/1`, or refuses with `no_application_protocol` if the setup says so (`src/server.c`, `tests/test_run.py`) |
-| RUN-3 | M | A run ends by itself, successfully or with the failure recorded (an alert, a verification error, a timeout), and the containers are removed. Nothing from a run affects the next one. | done: alerts, errors and timeouts are recorded, and the containers are removed (`tests/test_run.py`) |
+| RUN-3 | M | A run ends by itself, successfully or with the failure recorded (an alert, a verification error, a timeout), and the containers are removed. Nothing from a run affects the next one. | done: alerts, errors and timeouts are recorded, and the containers are removed. A run that is killed, or interrupted at a bad moment, can't do that: its containers stop by themselves, and a later run removes them (`tests/test_run.py`) |
 | RUN-4 | M | A run can be started from the command line with a scenario file, without the web application, and gives the same records and report. | done: `lab/run.py --setup FILE` (`tests/test_scenario.py`) |
 | RUN-5 | S | A run also saves a packet capture (pcap) and the session's keys in the `SSLKEYLOGFILE` format, so the same run can be opened in Wireshark and decrypted. | done: `capture.pcapng`, with the keys in it, and `keys.log` (`lab/wireshark.py`, `tests/test_wireshark.py`). The TLS records and their times are real; the TCP and IP around them are made up, as capturing them takes a privilege that the containers don't have (SEC-4) |
 | RUN-6 | S | The certificates and keys are made fresh for each run, by a tool in the containers (Mbed TLS's own programs, or Python's `cryptography`), and are written to the run's records. | done: made for each run in a container of its own, by Python's `cryptography`, and kept in the run's `certs` (`lab/make_certificates.py`, `tests/test_run.py`) |
@@ -105,10 +110,10 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | TLS-1 | M | Mbed TLS is pinned to an upstream release. The project's changes to it are a series of patches, applied at build time, each small and explained. Moving to a newer release means rebasing the patches, with the tests run again. | done: pinned, with one patch |
 | TLS-2 | M | **Before patching,** the project uses what Mbed TLS already offers: its debug output (`MBEDTLS_DEBUG_C` and `mbedtls_ssl_conf_dbg`), its verification callback, its key export callback (`mbedtls_ssl_set_export_keys_cb`), and the SNI and ALPN callbacks. A patch is added only for what these can't show, and the reason is written with it. | done: [for TLS 1.3 and 1.2](what-mbedtls-shows.md), with mutual TLS, resumption and a pre-shared key |
 | TLS-3 | M | **Handshake states:** every step of the handshake state machine, for TLS 1.3 and TLS 1.2, on both sides, is an event with the state left and the state entered. | done: each by its name, and in the diagram with what the side does next (`tests/test_detail.py`) |
-| TLS-4 | M | **Messages:** every handshake message sent or received is an event with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | done: every message of the lab's handshakes, with its fields, the content of each extension that Mbed TLS sends in them, and its bytes (`lab/fields.py`, `tests/test_fields.py`) |
-| TLS-5 | M | **Decisions:** where a side chooses, the event says what it chose and from what: the version, the cipher suite, the group, the certificate (by SNI), the ALPN protocol, and the signature algorithm. | done: the certificate by SNI (`tls.sni`), and each other choice in the diagram, with what was offered, what this side takes, those in common and which of them it takes (`lab/choices.py`, `tests/test_choices.py`) |
-| TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | done: each issuer tried, with the signature (`cert.issuer`), each certificate's dates, strength, name, use and, in TLS 1.2, curve (`cert.check`), and the result (`tests/test_certificate_checks.py`). Not the basic constraints or the plain key usage on their own: the issuer's are part of `cert.issuer`, and the lab's certificates limit no more than that |
-| TLS-7 | M | **Alerts:** every alert sent or received is an event, with its level, its description, and the check or step that caused it. | done: each alert is decoded and explained (`lab/messages.py`, `tests/test_fields.py`), and has the check, choice or record that caused it (`lab/causes.py`, `tests/test_causes.py`) |
+| TLS-4 | M | **Messages:** every handshake message sent or received is a step with its decoded fields, such as a ClientHello's versions, cipher suites, groups, key shares, signature algorithms and each extension, and with its bytes. | done: every message of the lab's handshakes, with its fields, the content of each extension that Mbed TLS sends in them, and its bytes (`lab/fields.py`, `tests/test_fields.py`) |
+| TLS-5 | M | **Decisions:** where a side chooses, a step says what it chose and from what: the version, the cipher suite, the group, the certificate (by SNI), the ALPN protocol, and the signature algorithm. | done: the certificate by SNI (`tls.sni`), and each other choice in the diagram, with what was offered, what this side takes, those in common and which of them it takes (`lab/choices.py`, `tests/test_choices.py`) |
+| TLS-6 | M | **Certificate checks:** each check of the chain is an event: the chain as built, each signature, the validity period, the name against the SNI or the expected host, the key usages, and the result, with Mbed TLS's flags explained in words. | done: each issuer tried, with the signature (`cert.issuer`), each certificate's dates, strength, name, use and, in TLS 1.2, curve (`cert.check`), and the result (`tests/test_certificate_checks.py`). What the peer's key may do is a check too, if its certificate says. Not the basic constraints or the key usage of an issuer on their own: they are part of `cert.issuer` |
+| TLS-7 | M | **Alerts:** every alert sent or received is a step, with its level, its description, and the check or step that caused it. | done: each alert is decoded and explained (`lab/messages.py`, `tests/test_fields.py`), and has the check, choice or record that caused it (`lab/causes.py`, `tests/test_causes.py`) |
 | TLS-8 | S | **The key schedule:** each secret derived (for TLS 1.3, the early, handshake and master secrets and the traffic secrets), with the label used. The values are recorded, as the keys are throwaway (SEC-2). | done: for TLS 1.3 and 1.2, with the keys and IVs, each explained in the diagram (`lab/keys.py`); `tests/test_keys.py` derives them again by the RFCs' formulas. Not the key that proves a ticket (the PSK binder's), or the exporter's |
 | TLS-9 | S | **Records:** each TLS record sent or received, with its content type, length, and whether it was encrypted and with which keys. | done: in the diagram, each with its type, what it holds, its length, and the keys, the direction's key and the number it was encrypted with (`lab/records.py`); `tests/test_records.py` decrypts them with those |
 | TLS-10 | M | The events are written in one structured, machine-readable format, documented with each event's fields. The instrumented library can be built without them, and that build behaves exactly like upstream. | done: JSON lines, [documented](events.md) (`tests/test_events.py`), and a build without the patch's events, which `scripts/check.sh upstream` checks in CI |
@@ -121,7 +126,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | VIS-1 | M | A run's report is a sequence diagram between the client and the server, like tiny-test-harness's: each handshake message is an arrow, and each state change, decision, check and derived key is a note on its side. | done: `tests/test_report.py` |
 | VIS-2 | M | Each step opens to show its decoded fields and its bytes, and a short explanation of what it does, with a link to the RFC section (RFC 8446 for TLS 1.3, RFC 5246 for 1.2, RFC 6066 for SNI, RFC 7301 for ALPN, RFC 5280 for certificates). | done: `lab/explain.py`, on every kind of run (`tests/test_report.py`) |
 | VIS-3 | M | The point where a handshake failed is shown as such, with the check that failed and the alert it caused. | done: the failed check in red, before its alert (`tests/test_report.py`) |
-| VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | done: `tests/test_report.py` |
+| VIS-4 | M | The report is one self-contained HTML file that opens without a server, and can be shared. | done: it loads nothing (`tests/test_report.py`) |
 | VIS-5 | S | Detail can be chosen: the messages only, or with the states, the checks, the key schedule and the records. | done: a diagram starts with the messages and what went wrong, and a checkbox each adds the choices, the checks of the certificates, the keys and secrets, and the records with the library's states (`tests/test_detail.py`). The states and the records share a checkbox, as the diagram has four |
 | VIS-6 | S | **Two runs side by side,** to compare them, such as TLS 1.2 against 1.3, or the same scenario with a different SNI. | done: a run beside the one before it, or a setup in both versions of TLS, with a table of what differs (`lab/compare.py`, `tests/test_compare.py`) |
 | VIS-7 | S | The report reuses tiny-test-harness's journal and sequence diagram where they fit, rather than building its own. Where they don't fit, what's missing is proposed to tiny-test-harness first. | done: tiny-test-harness's arrows between two programs (0.14.0), explanations on a step (0.15.0) a page in the lab's words (0.16.0), and one that loads nothing and keeps a step's details in view (0.16.1) were proposed for this |
@@ -132,7 +137,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | LES-1 | M | **A TLS 1.3 handshake, the happy path,** with a server certificate from an intermediate. | done: a lesson on the page (`lab/scenario.py`) |
-| LES-2 | M | **SNI picks the certificate:** one server, two names, two certificates; and a name it doesn't serve. | done: four lessons on the page, one of them without SNI |
+| LES-2 | M | **SNI picks the certificate:** one server, two names, two certificates; and a name it doesn't serve. | done: lessons on the page for another name, one that nobody serves and none at all, and for one certificate with several names (`tests/test_lessons.py`) |
 | LES-3 | M | **ALPN picks the protocol:** the client's offer and the server's preference decide the hello world protocol; and no protocol in common (`no_application_protocol`). | done: three lessons on the page, one of them with a client that names no protocol |
 | LES-4 | M | **Certificates that fail:** each broken certificate of CFG-3, and the check that refuses it. | done: six lessons on the page, two of them with a client that doesn't check, and the rest as choices (`tests/test_run.py`, `tests/test_lessons.py`) |
 | LES-5 | M | **Mutual TLS:** a client certificate asked for and checked; and one missing or untrusted. | done: two lessons on the page, and the untrusted one as a choice (`tests/test_run.py`) |
@@ -155,7 +160,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | ID | Pri | Requirement | Status |
 |---|---|---|---|
 | QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | done: `scripts/start.sh`; the host needs Podman and Python 3, and no library for it (`tests/test_run.py`) |
-| QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | done: half a second, or a little more, on the development computer (measured 2026-12-23), and it works where the computer has no network at all (`tests/test_run.py`) |
+| QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | done: two to three seconds for the whole command, on the development computer while it was busy (measured 2026-12-24), and it works where the computer has no network at all (`tests/test_run.py`) |
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | done: `tests/test_lessons.py` |
 | QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | done: `scripts/try-mbedtls.sh` runs every test on another release, and [a guide](moving-mbedtls.md) says how to move; the format's version is in each run (`docs/events.md`, `tests/test_events.py`) |
 
@@ -178,6 +183,11 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 **Decided** (owner, 2026-12-24):
 - **Mbed TLS's long-term branch,** now 4.1, and not its newest release:
   [moving-mbedtls.md](moving-mbedtls.md) says why.
+- **These requirements are accepted,** with the limits that CFG-2, CFG-8, TLS-8,
+  VIS-5 and LES-4 name in their statuses.
+- **Messages, choices and alerts are steps of the report,** which the lab makes
+  from the events, and not events of their own in `events.jsonl` (TLS-4, TLS-5,
+  TLS-7).
 
 ## 8. tiny-test-harness as it is (0.13.0)
 

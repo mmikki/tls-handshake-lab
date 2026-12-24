@@ -65,6 +65,9 @@ RUNS = Path(os.environ.get("LAB_RUNS") or ROOT / "runs")
 IMAGE = os.environ.get("LAB_IMAGE") or "tls-handshake-lab-unsafe"
 PORT, BETWEEN = "4433", "4434"  # the server's, and that of an attacker in between
 TIMEOUT = 20
+# On every container of the lab's. A run that is killed can't remove its own, so a later one does, when they
+# are older than any run gets: another run may be going on.
+LABEL, LEFT_OVER = "tls-handshake-lab", "10m"
 # What the server does with early data, as its program takes it.
 EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once"}
 # Podman's own timer rounds to whole seconds, and can end up to a quarter of a second early.
@@ -75,12 +78,22 @@ def closed(network: str) -> list[str]:
     """How every container of a run starts (SEC-4)."""
     # Never pulled: a run needs no network (QUA-2), and uses only the image that was built here.
     # No log: Podman's own can be the system's, and what the programs print has keys and secrets in it (SEC-2).
-    return ["podman", "run", "--pull", "never", "--init", "--timeout", str(TIMEOUT), "--network", network,
+    return ["podman", "run", "--pull", "never", "--init", "--timeout", str(TIMEOUT), "--network", network, "--label", LABEL,
             "--cap-drop", "all", "--security-opt", "no-new-privileges", "--read-only", "--log-driver", "none"]  # fmt: skip
 
 
 def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
     return [*closed(network), "--name", name, "--volume", f"{certs}:/certs:ro,Z", IMAGE, *command]
+
+
+def clear_left_over() -> None:
+    """Removes the stopped containers of earlier runs that were killed or interrupted (RUN-3).
+    A server's goes only after those that use its network, so in a second turn."""
+    for _ in range(2):
+        gone = subprocess.run(["podman", "container", "prune", "--force", "--filter", f"label={LABEL}", "--filter", f"until={LEFT_OVER}"],
+                              check=False, capture_output=True)  # fmt: skip
+        if not gone.stdout.strip():
+            break
 
 
 def make_certificates(directory: Path, wanted: Certificates) -> None:
@@ -194,6 +207,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     """Runs a setup, and returns the run's directory and events. Whoever asks,
     the setup is checked here, before anything reaches a container (SEC-3)."""
     setup = checked(given)
+    clear_left_over()
     tls, served = agreed(setup), setup["hosts"].split(",")
     ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
     directory = RUNS / ident

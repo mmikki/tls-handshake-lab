@@ -15,6 +15,9 @@ All notable changes are listed here. The format follows
   and the server can't tell. A fresh key exchange doesn't help against that.
 - **Corrected:** the server's "answer" step was explained as if it were the
   client's. It now says that the server has sent its answer.
+- **Fixed:** a run that was killed, or sometimes one that was interrupted, left its
+  stopped containers behind. A later run now removes those with the lab's label
+  that are more than ten minutes old.
 
 ## [0.2.0] - 2026-12-24
 

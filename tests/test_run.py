@@ -1,5 +1,6 @@
 """The lab's runs, and what Mbed TLS shows of them, in TLS 1.3 and 1.2."""
 
+import secrets
 import subprocess
 import sys
 import time
@@ -589,3 +590,30 @@ def test_the_server_knows_only_the_clients_of_the_cas_it_trusts(tls, server_trus
         asked = next(m["fields"] for m in messages(timeline, "client") if m["message"] == "CertificateRequest")
         both = "Lab Devices Root, Another Devices Root"
         assert asked["authorities"] == (both if server_trusts == "both" else "Another Devices Root")
+
+
+def test_what_a_killed_run_left_is_removed_by_a_later_one(monkeypatch):
+    """Only the lab's own, only if stopped, and only if older than a run gets."""
+    label = f"lab-test-{secrets.token_hex(4)}"  # so that the other tests' containers are out of it
+
+    def made(*options):
+        command = ["podman", "create", "--pull", "never", *options, runner.IMAGE, "sleep", "30"]
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+    def there(ident):
+        return subprocess.run(["podman", "container", "exists", ident], check=False).returncode == 0
+
+    monkeypatch.setattr(runner, "LABEL", label)
+    server, another, running = (made("--network", "none", *own) for own in (("--label", label), (), ("--label", label)))
+    client = made("--network", f"container:{server}", "--label", label)  # Podman removes a server only after it
+    try:
+        subprocess.run(["podman", "start", running, client], check=True, capture_output=True)
+        subprocess.run(["podman", "stop", "--time", "0", client, server], check=True, capture_output=True)
+        runner.clear_left_over()
+        assert there(server) and there(client)  # it may be of a run that is going on
+        time.sleep(1.1)
+        monkeypatch.setattr(runner, "LEFT_OVER", "1s")
+        run()
+        assert [there(c) for c in (server, client, another, running)] == [False, False, True, True]
+    finally:
+        subprocess.run(["podman", "rm", "--force", "--time", "0", "--ignore", client, server, another, running], check=False, capture_output=True)  # fmt: skip
