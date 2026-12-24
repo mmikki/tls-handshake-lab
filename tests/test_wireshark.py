@@ -55,7 +55,7 @@ def received(timeline, program):
     ],
     ids=str,
 )
-def test_the_capture_holds_what_each_side_sent(tls, choices):
+def test_the_capture_holds_what_each_side_sent(own_run, tls, choices):
     before = time.time()
     directory, timeline = run(tls=tls, **choices)
     streams, numbers = {}, {}

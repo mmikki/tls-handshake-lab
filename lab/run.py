@@ -68,6 +68,7 @@ TIMEOUT = 20
 # On every container of the lab's. A run that is killed can't remove its own, so a later one does, when they
 # are older than any run gets: another run may be going on.
 LABEL, LEFT_OVER = "tls-handshake-lab", "10m"
+CLEARED = {"next": 0.0}  # when a run looks for them again: not each time, as every command to Podman takes a while
 # What the server does with early data, as its program takes it.
 EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once",
               "late": "replay"}  # fmt: skip
@@ -91,6 +92,9 @@ def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
 def clear_left_over() -> None:
     """Removes the stopped containers of earlier runs that were killed or interrupted (RUN-3).
     A server's goes only after those that use its network, so in a second turn."""
+    if time.monotonic() < CLEARED["next"]:
+        return
+    CLEARED["next"] = time.monotonic() + 600
     for _ in range(2):
         gone = subprocess.run(["podman", "container", "prune", "--force", "--filter", f"label={LABEL}", "--filter", f"until={LEFT_OVER}"],
                               check=False, capture_output=True)  # fmt: skip
@@ -158,7 +162,7 @@ def listen(name: str, records: list[tuple[float, str, bytes]], key: str, log: Pa
     identity, _, secret = key.strip().partition(":")
     given = {"identity": identity, "key": secret, "records": [(program, data.hex()) for _, program, data in records]}
     with open(log, "w") as out:
-        subprocess.run([*closed("none"), "--interactive", "--name", name, IMAGE, "python3", "/lab/eavesdropper.py"],
+        subprocess.run([*closed("none"), "--rm", "--interactive", "--name", name, IMAGE, "python3", "/lab/eavesdropper.py"],
                        input=json.dumps(given), text=True, stderr=out, check=False, timeout=2 * TIMEOUT)  # fmt: skip
 
 
@@ -204,6 +208,11 @@ def stopped(name: str, asked: float) -> float | None:
         return None  # it was never made
     ended = int(found.stdout) / 1000 - (time.time() - time.monotonic())  # by the programs' clock
     return ended if ended - asked >= TIMEOUT - EARLY else None
+
+
+def silent(program: str, log: Path) -> bool:
+    """Whether a program ended without a word of how. One that said it had only its connection left to close."""
+    return not {e["event"] for e in events(program, log)} & {"lab.done", "lab.failed"}
 
 
 def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
@@ -310,21 +319,17 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
                 if connections := sent(heard):
                     listen(attacker_name, connections[0], (certs / "client.psk").read_text(), logs["attacker"])
-        late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items()}
+        late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items() if silent(p, logs[p])}
     finally:
-        # The client first: it uses the server's network.
-        for name in (attacker_name, client_name, server_name):
-            subprocess.run(
-                ["podman", "rm", "--force", "--time", "0", "--ignore", name], check=False, capture_output=True
-            )
+        # And with the server, all that use its network: the client, and an attacker.
+        remove = ["podman", "rm", "--force", "--time", "0", "--ignore", "--depend", server_name]
+        subprocess.run(remove, check=False, capture_output=True)
         for process in (attacker, server):
             if process is not None:
                 process.wait()
     timeline = [event for name, log in logs.items() if log.exists() for event in events(name, log)]
     for program, t in late.items():
-        # One that had said how it ended had only its connection left to close.
-        said = {e["event"] for e in timeline if e["program"] == program}
-        if t is not None and not said & {"lab.done", "lab.failed"}:
+        if t is not None:
             timeline.append({"program": program, "t": t, "event": "lab.timeout", "seconds": TIMEOUT})
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
