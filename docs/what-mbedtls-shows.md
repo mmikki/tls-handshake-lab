@@ -196,8 +196,8 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   the same in 4.3.0 and on the development branch (2026-12-24).
 
 These are in Mbed TLS 4.1.2, found from 2026-12-22 on. The tests expect them,
-so an update that fixes one will show. As of 2026-12-24, others have reported
-some of them to Mbed TLS:
+so an update that fixes one will show. As of 2026-12-24, these have been reported
+to Mbed TLS, the last two by this project:
 
 | What | Reported in |
 |---|---|
@@ -207,11 +207,11 @@ some of them to Mbed TLS:
 | The check of a certificate's curve that never applies | [#11123](https://github.com/Mbed-TLS/mbedtls/issues/11123), fix proposed in [#11124](https://github.com/Mbed-TLS/mbedtls/pull/11124) |
 | `missing_extension` for a key that the server doesn't know | [#10891](https://github.com/Mbed-TLS/mbedtls/issues/10891) |
 | Early data with a ticket that can't be opened | [#11039](https://github.com/Mbed-TLS/mbedtls/issues/11039), fix proposed in [#11040](https://github.com/Mbed-TLS/mbedtls/pull/11040) |
+| `decrypt_error` for a key or ticket that no cipher fits, in TLS 1.3 | [#11158](https://github.com/Mbed-TLS/mbedtls/issues/11158) |
+| No alert for a missing client certificate, or when no group is in common, in TLS 1.2 | [#11159](https://github.com/Mbed-TLS/mbedtls/issues/11159) |
 
 That a TLS 1.3 ticket leaves out the client's certificate is in Mbed TLS's own
-notes (`docs/architecture/authentication-and-resumption.md`). No report was
-found of the key or ticket that no cipher fits, or of TLS 1.2's missing alerts,
-for a missing client certificate and for no group in common.
+notes (`docs/architecture/authentication-and-resumption.md`).
 
 ## What follows
 
