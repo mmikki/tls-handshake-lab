@@ -153,6 +153,10 @@ LESSONS = {
         lambda t: find(t, "app.answer", "attacker")[0]["text"] == answers(t)[0] and '"client":"device-1"' in answers(t)[0]
         and "key_share" in messages(t, "attacker")[0]["fields"],
     ),
+    "The key leaks, and someone is in between": (
+        WORKED | {CHECKED: "0", ORDERS: "1, which the client never gave", LEAKED: "reading and changing the request and the answer"},
+        lambda t: [e["text"] for e in find(t, "app.request", "client")] == ["hello?"] and "order" not in answers(t)[0],
+    ),
     "An older server": (
         WORKED | {TRIPS: "2", VERSION: "TLS 1.2"},
         lambda t: messages(t, "client")[0]["fields"]["versions"] == "TLS 1.3, TLS 1.2",

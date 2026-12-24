@@ -404,6 +404,7 @@ BOTH = {
             "": "no",
             "later": "someone who recorded the connection gets the key afterwards",
             "posing": "someone gets the key, and connects as the client",
+            "between": "someone on the path gets the key, and stands between the two",
         },
     ),
     "resume": Choice(
@@ -501,6 +502,8 @@ PRESETS = [
      {"psk": "same", "fresh": "none", "leak": "later"}),
     ("The key leaks, and anyone can be device-1", "Someone else connects with the key. The server greets them as the device, and fresh keys don't help.",
      {"psk": "same", "leak": "posing"}),
+    ("The key leaks, and someone is in between", "Each side takes them for the other. The client asks for a greeting, and the server does an order.",
+     {"psk": "same", "leak": "between"}),
     ("An older server", "The client offers TLS 1.3 and 1.2. The server has only 1.2, so that is what they speak.",
      {"tls": "1.3,1.2", "server_tls": "1.2"}),
     ("No version in common", "The client has only TLS 1.2, and the server no longer takes it: it refuses at once.",
@@ -566,7 +569,7 @@ def checked(given: dict) -> dict[str, str]:
         )
     if setup["leak"] and (setup["psk"] != "same" or setup["resume"]):
         raise ValueError(
-            "The key can leak only if both sides have the same one, and the lab's attacker comes after a single connection: don't connect again."
+            "The key can leak only if both sides have the same one, and the lab shows it with a single connection of the client's: don't connect again."
         )
     if setup["early"] and setup["resume"] != "yes" and (setup["early"], setup["resume"]) != ("yes", "lost"):
         raise ValueError("Early data needs a ticket from the connection before: choose to connect again with one.")

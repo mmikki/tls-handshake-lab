@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from causes import causes
-from messages import ATTACK, ATTACKER, POSING, messages, posing
+from messages import ATTACK, ATTACKER, POSING, between, halves, messages, posing
 from scenario import CHOICES, load
 
 FORMAT = 1  # of the events, as docs/events.md says; src/lab.h has it too
@@ -40,12 +40,20 @@ def orders(timeline: list[dict]) -> str:
     done = [e["program"] for e in timeline if e["event"] == "app.order"]
     if not done:
         return "none"
+    if between(timeline):
+        return f"{len(done)}, which the client never gave"
     copied = len(done) - len([e for e in before_the_attack(timeline) if e["event"] == "app.order"])
     return f"{len(done)}" + (f", and {copied} of them was a copy that an attacker sent" if copied else "")
 
 
 def leaked(timeline: list[dict]) -> str:
     """What someone could do who got the pre-shared key."""
+    if between(timeline):
+        read = {e["side"] for e in timeline if (e["program"], e["event"]) == (ATTACKER, "app.answer")}
+        if "server" in read:
+            return "reading and changing the request and the answer"
+        heard = any((e["program"], e["event"]) == (ATTACKER, "app.request") for e in timeline)
+        return "reading the request" if heard else "nothing"
     if posing(timeline):
         done = any((e["program"], e["event"]) == (ATTACKER, "app.answer") for e in timeline)
         return "posing as the client" if done else "nothing"
@@ -59,8 +67,10 @@ def leaked(timeline: list[dict]) -> str:
 def facts(timeline: list[dict]) -> dict[str, str]:
     """What came of a run, by what the page calls it. Of a run that connects
     twice, what is counted is the second connection, and what an attacker does
-    after it only where it says so."""
-    whole, timeline = timeline, before_the_attack(timeline)
+    after it only where it says so. With one in between, it is what the client
+    has with them, whom it takes for the server."""
+    whole = timeline
+    timeline = halves(timeline)[1] if between(timeline) else before_the_attack(timeline)
     said = {program: messages(timeline, program) for program in ("client", "server")}
     last = max((m["connection"] for told in said.values() for m in told), default=1)
     client = [m for m in said["client"] if m["connection"] == last]
@@ -81,7 +91,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
     answered = any(e["event"] == "app.answer" and e["program"] == "client" for e in timeline[again:])
     return {
         "The outcome": "the client got its answer" if answered else "it failed: "
-        + "; ".join(failures(timeline)),
+        + "; ".join(failures(whole)),
         "Orders the server did": orders(whole),
         "The alerts that ended it": "; ".join(
             f"{m['message'].removeprefix('Alert ')}, from the {m['program']}" for m in sorted(fatal, key=lambda m: m["t"])

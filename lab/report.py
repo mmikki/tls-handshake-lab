@@ -19,7 +19,7 @@ from causes import causes, unread
 from choices import choices
 from compare import failures, worked
 from keys import keys
-from messages import ATTACK, ATTACKER, PEERS, POSING, messages, posing
+from messages import ATTACK, ATTACKER, PEERS, POSING, SIDES, between, halves, messages, posing
 from records import records
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -168,6 +168,9 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "no protocol named", "it takes no client without ALPN", False
     if kind == "lab.psk" and e["program"] == ATTACKER:
         return f"got the key for {e['identity']}", f"{e['key'][:16]}\u2026", True
+    if e.get("side") and kind in ("app.request", "app.answer"):  # someone in between
+        reads = (kind, e["side"]) in (("app.request", "server"), ("app.answer", "client"))
+        return f"{'reads the' if reads else 'sends another'} {kind.removeprefix('app.')}", e["text"], False
     if kind == "app.answer" and e["program"] == ATTACKER:
         return "gets the answer", e["text"], False
     if kind == "lab.psk":
@@ -210,6 +213,8 @@ def for_the_lab(model: dict) -> dict:
     on_the_path = "on the path, and gets the key later" if got_it else "on the path, without keys"
     if any((s["source"], s["record"]["attributes"].get("event")) == (ATTACKER, "lab.psk") for s in model["steps"]):
         on_the_path = "with the client's key"
+    if any(s["record"]["attributes"].get("side") for s in model["steps"]):
+        on_the_path = "in between, with the client's key"
     for participant in model["participants"]:
         participant["role"] = on_the_path if participant["id"] == ATTACKER else f"TLS {participant['id']}"
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
@@ -230,6 +235,23 @@ def for_the_lab(model: dict) -> dict:
 def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]]:
     """(time, program, event) for each step worth showing, in order. `tls` is
     the version that the two sides agree on, or None."""
+    if not between(timeline):
+        return told_of(timeline, tls)
+    steps = []
+    for number, half in halves(timeline).items():
+        role, prefix = SIDES[number], {"server": explain.SERVES, "client": explain.POSES}[SIDES[number]]
+        for t, program, event in told_of(half, tls, "between"):
+            who = event.get("from", program)  # who did it: of a message, its sender
+            if who == role and "about" in event and not event["event"].startswith("app."):
+                event["about"] = {**event["about"], "text": f"{prefix}\n\n{event['about']['text']}"}
+            event |= {way: ATTACKER for way in ("to", "from") if event.get(way) == role}
+            steps.append((t, ATTACKER if program == role else program, event))
+    return sorted(steps, key=lambda step: step[0])
+
+
+def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[tuple[float, str, dict]]:
+    """The same, of a run whose attacker, if any, isn't in between. If this is
+    one half of a run with one who is, `attacked` says so."""
     told = [m for program in PEERS for m in messages(timeline, program)]
     posed = posing(timeline)
     attack = POSING if posed else ATTACK
@@ -249,7 +271,7 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     for received, sent in unread(told):  # it is one that the other side sent, so it isn't an arrow of its own
         steps[received][2]["message"] = steps[sent][2]["message"]
         steps[sent][2][f"read_by_{told[received]['program']}"] = False
-    hosts = next((e["hosts"] for e in timeline if e["event"] == "lab.listening"), "")
+    hosts = next((e["hosts"] for e in timeline if e["event"] == "lab.listening" and "hosts" in e), "")
     refused = any(e["event"] == "tls.no_alpn" for e in timeline)  # a client without ALPN
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
@@ -278,6 +300,8 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
             connection[e["program"]] += 1
         if (e["program"], connection[e["program"]]) == ("server", attack):
             e = {**e, "attacked": "posing" if posed else "copy"}
+        if attacked:
+            e = {**e, "attacked": attacked}
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] == "tls.sni" and by_key:
@@ -329,7 +353,8 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
     steps = story(timeline, tls)
     path, page = directory / "run.db", directory / "handshake.html"
     failed = failures(timeline)
-    programs = [p for p in PEERS if any(e["program"] == p for e in timeline)] or list(PEERS)[:2]
+    order = ("client", ATTACKER, "server") if between(timeline) else tuple(PEERS)
+    programs = [p for p in order if any(e["program"] == p for e in timeline)] or list(PEERS)[:2]
     journal = Journal(path)
     try:
         times = {}

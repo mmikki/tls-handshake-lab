@@ -1,4 +1,4 @@
-# The lab's client and server, on Mbed TLS built for the lab (TLS-1): the
+# The lab's client, server and attacker in between, on Mbed TLS built for the lab (TLS-1): the
 # upstream release's archive, pinned by its SHA-256.
 # UNSAFE FOR ANY OTHER USE: the programs print keys and secrets on purpose
 # (SEC-2).
@@ -30,7 +30,7 @@ RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_F
 FROM mbedtls AS programs
 ARG LAB_EVENTS
 COPY src /src
-RUN mkdir /out && for p in client server; do \
+RUN mkdir /out && for p in client server between; do \
         gcc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O1 -DMBEDTLS_SSL_EARLY_DATA $LAB_EVENTS -I/opt/mbedtls/include \
             -o "/out/lab-$p" "/src/$p.c" /src/lab.c -L/opt/mbedtls/lib -lmbedtls -lmbedx509 -ltfpsacrypto || exit 1; \
     done

@@ -29,10 +29,21 @@ static void put_string(const char *s, size_t len)
     putc('"', stderr);
 }
 
+static void field(const char *key, const char *value, size_t len);
+static const char *side; /* of a program that is both */
+
+void lab_side(const char *name)
+{
+    side = name;
+}
+
 static void begin_at(struct timespec t, const char *event)
 {
     fprintf(stderr, "{\"t\":%lld.%09ld,\"event\":", (long long)t.tv_sec, t.tv_nsec);
     put_string(event, strlen(event));
+    if (side != NULL) {
+        field("side", side, strlen(side));
+    }
 }
 
 static struct timespec now(void)
@@ -562,27 +573,35 @@ static int numbers(const char *text, uint16_t ids[MAX_IDS + 1])
 
 int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, const char *groups)
 {
-    static uint16_t suite_ids[MAX_IDS + 1], group_ids[MAX_IDS + 1];
-    static int wide[MAX_IDS + 1]; /* as mbedtls_ssl_conf_ciphersuites wants them */
+    static struct sides {
+        uint16_t suites[MAX_IDS + 1], groups[MAX_IDS + 1];
+        int wide[MAX_IDS + 1]; /* as mbedtls_ssl_conf_ciphersuites wants them */
+    } sides[2], *next = sides;
+    struct sides *own = next;
+    if (own == sides + 2) {
+        fprintf(stderr, "there are only two sides\n");
+        return -1;
+    }
     if (strcmp(suites, "-") != 0) {
-        if (numbers(suites, suite_ids) != 0) {
+        if (numbers(suites, own->suites) != 0) {
             return -1;
         }
         for (size_t i = 0; i <= MAX_IDS; i++) {
-            wide[i] = suite_ids[i];
+            own->wide[i] = own->suites[i];
         }
-        mbedtls_ssl_conf_ciphersuites(conf, wide);
+        mbedtls_ssl_conf_ciphersuites(conf, own->wide);
     }
     if (strcmp(groups, "-") != 0) {
-        if (numbers(groups, group_ids) != 0) {
+        if (numbers(groups, own->groups) != 0) {
             return -1;
         }
-        mbedtls_ssl_conf_groups(conf, group_ids);
+        mbedtls_ssl_conf_groups(conf, own->groups);
     }
+    next++;
     return 0;
 }
 
-int lab_read_psk(const char *path, lab_psk *psk, const char *fresh, mbedtls_ssl_config *conf)
+int lab_read_psk(const char *path, lab_psk *psk)
 {
     char hex[2 * sizeof psk->key + 1];
     FILE *f = fopen(path, "r");
@@ -599,11 +618,15 @@ int lab_read_psk(const char *path, lab_psk *psk, const char *fresh, mbedtls_ssl_
         sscanf(hex + 2 * i, "%2x", &byte);
         psk->key[i] = (unsigned char)byte;
     }
-    mbedtls_ssl_conf_tls13_key_exchange_modes(conf, strcmp(fresh, "without") == 0 ? MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK
-                                                                                     : MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL);
     has_psk = 1;
     lab_event("lab.psk", "identity", psk->identity, "key", hex, NULL);
     return 0;
+}
+
+void lab_set_fresh(mbedtls_ssl_config *conf, const char *fresh)
+{
+    mbedtls_ssl_conf_tls13_key_exchange_modes(conf, strcmp(fresh, "without") == 0 ? MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK
+                                                                                     : MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL);
 }
 
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1])

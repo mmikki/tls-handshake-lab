@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from keys import connections, dumps
-from messages import ATTACK, ATTACKER, POSING, as_client, posing
+from messages import ATTACK, ATTACKER, POSING, as_client, between, halves, posing
 
 CAPTURE, KEYS = "capture.pcapng", "keys.log"
 COMMENT = (
@@ -31,7 +31,10 @@ RAW_IP = 101  # the link type of packets that begin with IP
 
 
 def sent(timeline: list[dict]) -> list[list[tuple[float, str, bytes]]]:
-    """For each connection, (time, program, record) of each record sent."""
+    """For each connection, (time, program, record) of each record sent. An
+    attacker in between is the server on one, and the client on the other."""
+    if between(timeline):
+        return [records for half in halves(timeline).values() for records in sent(half)]
     found: list[list[tuple[float, str, bytes]]] = []
     for program in ("client", "server"):
         for number, events in enumerate(connections(timeline, program)):

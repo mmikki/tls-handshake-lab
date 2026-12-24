@@ -25,7 +25,9 @@ from messages import (
     WRITES,
     as_attacker,
     as_client,
+    between,
     posing,
+    rejoined,
 )
 
 EARLY_KEYS, HANDSHAKE_KEYS, APPLICATION_KEYS, ONLY_KEYS = (
@@ -86,6 +88,8 @@ def copied(timeline: list[dict]) -> list[dict]:
 
 def records(timeline: list[dict], program: str) -> list[dict]:
     """A `tls.record` for each record that `program` sent or read, in order."""
+    if between(timeline):
+        return rejoined(records, timeline, program)
     if program == ATTACKER and posing(timeline):
         return as_attacker(records(as_client(timeline), "client"))
     if program == ATTACKER:

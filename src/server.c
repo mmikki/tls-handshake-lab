@@ -338,9 +338,10 @@ int main(int argc, char **argv)
                                                                           : MBEDTLS_SSL_VERIFY_REQUIRED);
     }
     if (strcmp(argv[10], "-") != 0) {
-        if (lab_read_psk(argv[10], &shared, argv[11], &conf) != 0) {
+        if (lab_read_psk(argv[10], &shared) != 0) {
             return 2;
         }
+        lab_set_fresh(&conf, argv[11]);
         mbedtls_ssl_conf_psk_cb(&conf, on_psk, NULL);
     }
     mbedtls_ssl_conf_sni(&conf, on_sni, NULL);

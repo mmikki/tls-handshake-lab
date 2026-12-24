@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **Someone in between, with the leaked key:** a lesson, and an option for setups
+  of your own. The attacker is the server to the client and the client to the
+  server, reads what the two say, and changes it. The client asks for a greeting,
+  and the server does an order.
 - **A leaked key in someone else's hands:** a lesson, and an option for setups of
   your own. An attacker with the client's pre-shared key connects as the client,
   and the server can't tell. A fresh key exchange doesn't help against that.
