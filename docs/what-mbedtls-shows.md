@@ -148,9 +148,12 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
 - **A pre-shared key narrows the ciphers.** In TLS 1.3 it goes with one hash,
   SHA-256 unless both sides agreed on another (RFC 8446, 4.2.11), so
   AES-256-GCM, which goes with SHA-384, can't be used. The RFC says that a
-  server must choose a key and a cipher that fit. Mbed TLS's server checks the
-  client's proof with the wrong hash instead, and answers `decrypt_error`, as
-  if the key was wrong. In TLS 1.2 Mbed TLS has no AES-GCM cipher with both a
+  server must choose a key and a cipher that fit, and should do without the key
+  if it can't. Mbed TLS's server finds no cipher that goes with the key, and
+  answers `decrypt_error` before it has looked at the client's proof, even if
+  it could go on with certificates. The same happens with a ticket whose cipher
+  the server no longer takes: the client can't connect at all (tried outside
+  the lab, on 2026-12-24). In TLS 1.2 Mbed TLS has no AES-GCM cipher with both a
   pre-shared key and a fresh key exchange, only ChaCha20-Poly1305.
 - **What becomes of a pre-shared key that the server doesn't know** differs:
   in TLS 1.3 Mbed TLS's server answers `missing_extension`, as it goes on to
@@ -178,8 +181,22 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   and its ticket is sent in the clear. TLS 1.3 does a fresh key exchange, and
   encrypts the ticket.
 
-These are in Mbed TLS 4.1.2, found on 2026-12-22. None has been reported
-upstream. The tests expect them, so an update that fixes one will show.
+These are in Mbed TLS 4.1.2, found from 2026-12-22 on. The tests expect them,
+so an update that fixes one will show. As of 2026-12-24, others have reported
+some of them to Mbed TLS:
+
+| What | Reported in |
+|---|---|
+| Alert 41 for a missing client certificate, in TLS 1.3 | [#10900](https://github.com/Mbed-TLS/mbedtls/issues/10900), fix proposed in [#11020](https://github.com/Mbed-TLS/mbedtls/pull/11020) |
+| The server's alerts after its Finished have the handshake keys | [#10877](https://github.com/Mbed-TLS/mbedtls/issues/10877), fix proposed in [#11020](https://github.com/Mbed-TLS/mbedtls/pull/11020) |
+| No alert when no group is in common, in TLS 1.3 | [#10892](https://github.com/Mbed-TLS/mbedtls/issues/10892) |
+| The check of a certificate's curve that never applies | [#11123](https://github.com/Mbed-TLS/mbedtls/issues/11123), fix proposed in [#11124](https://github.com/Mbed-TLS/mbedtls/pull/11124) |
+| `missing_extension` for a key that the server doesn't know | [#10891](https://github.com/Mbed-TLS/mbedtls/issues/10891) |
+
+That a TLS 1.3 ticket leaves out the client's certificate is in Mbed TLS's own
+notes (`docs/architecture/authentication-and-resumption.md`). No report was
+found of the key or ticket that no cipher fits, or of TLS 1.2's missing alerts,
+for a missing client certificate and for no group in common.
 
 ## What follows
 

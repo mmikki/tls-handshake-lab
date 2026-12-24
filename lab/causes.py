@@ -97,6 +97,8 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
     said = [e["text"] for e in before if e["event"] == "mbedtls.debug"]
     if alert == "decrypt_error" and any(text.startswith("Invalid binder") for text in said):
         return f"the {other}'s proof doesn't fit the key"
+    if alert == "decrypt_error" and any(text.startswith("No matched ciphersuite") for text in said):
+        return "no cipher in common goes with the key"
     if alert == "handshake_failure" and any(NOT_FOR_THIS in text for text in said):
         return "the server's own certificate isn't for this"
     return certificate(alert, before)
