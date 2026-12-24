@@ -147,6 +147,10 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
         ("key-cipher 1.2", {"psk": "same", "ciphers": "aes128"}),
         ("", {"psk": "same", "ciphers": "chacha20"}),
         ("", {"psk": "same", "sni": "none", "key": "p384", "groups": "secp256r1"}),  # nobody looks at a certificate
+        ("", {"psk": "same", "fresh": "none", "ciphers": "aes128"}),
+        ("", {"psk": "same", "fresh": "none", "groups": "secp256r1", "server_groups": "secp384r1"}),
+        ("key-cipher 1.3", {"psk": "same", "fresh": "none", "ciphers": "aes256"}),
+        ("key", {"psk": "unknown", "fresh": "none"}),
         ("host ciphers", {"sni": "other.example", "ciphers": "aes128", "server_ciphers": "aes256"}),
     ],
     ids=str,

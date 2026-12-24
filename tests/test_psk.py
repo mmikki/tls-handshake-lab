@@ -118,6 +118,8 @@ def test_a_message_cut_short_is_refused(tls):
                 got = decode(name, whole[:0] + b"\x01" + len(wrong).to_bytes(3, "big") + wrong, tls == "1.3")
             except ValueError:
                 continue
+            if name == "ClientKeyExchange" and got == {"psk": "device-1"}:
+                continue  # what it is without a fresh key exchange (tests/test_psk_alone.py)
             assert "Hello" in name and "extensions" not in got  # a hello may end before them
 
 

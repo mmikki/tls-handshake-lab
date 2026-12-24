@@ -12,6 +12,7 @@ VERSION = "TLS version"
 OUTCOME, ALERTS = "The outcome", "The alerts that ended it"
 TRIPS, CHECKED = "Round trips before the client's request", "Certificates the client checked"
 ORDERS = "Orders the server did"
+LEAKED = "What the leaked key opened"
 READABLE, SPOKEN = "What anyone on the path can read", "Application protocol"
 WORKED = {OUTCOME: "the client got its answer", ALERTS: "none", TRIPS: "1", CHECKED: "3", SPOKEN: "hello/2"}
 UNREAD = "; bad_record_mac, from the server"  # the server can't read a TLS 1.3 client's alert
@@ -138,6 +139,14 @@ LESSONS = {
         {ALERTS: "decrypt_error, from the server"},
         lambda t: find(t, "tls.psk", "server")[0]["result"] == "known"
         and find(t, "lab.psk", "client")[0]["key"] != find(t, "lab.psk", "server")[0]["key"],
+    ),
+    "The key leaks, and nothing is lost": (
+        WORKED | {CHECKED: "0", LEAKED: "nothing"},
+        lambda t: find(t, "wire.sealed", "attacker") and "key_share" in messages(t, "client")[0]["fields"],
+    ),
+    "The key leaks, and all is read": (
+        WORKED | {CHECKED: "0", LEAKED: "the request and the answer"},
+        lambda t: "key_share" not in messages(t, "client")[0]["fields"],
     ),
     "An older server": (
         WORKED | {TRIPS: "2", VERSION: "TLS 1.2"},

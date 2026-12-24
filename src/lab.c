@@ -582,7 +582,7 @@ int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, cons
     return 0;
 }
 
-int lab_read_psk(const char *path, lab_psk *psk, mbedtls_ssl_config *conf)
+int lab_read_psk(const char *path, lab_psk *psk, const char *fresh, mbedtls_ssl_config *conf)
 {
     char hex[2 * sizeof psk->key + 1];
     FILE *f = fopen(path, "r");
@@ -599,7 +599,8 @@ int lab_read_psk(const char *path, lab_psk *psk, mbedtls_ssl_config *conf)
         sscanf(hex + 2 * i, "%2x", &byte);
         psk->key[i] = (unsigned char)byte;
     }
-    mbedtls_ssl_conf_tls13_key_exchange_modes(conf, MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL);
+    mbedtls_ssl_conf_tls13_key_exchange_modes(conf, strcmp(fresh, "without") == 0 ? MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK
+                                                                                     : MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL);
     has_psk = 1;
     lab_event("lab.psk", "identity", psk->identity, "key", hex, NULL);
     return 0;

@@ -1,13 +1,14 @@
 /* The lab's client: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK EARLY
+ *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK FRESH EARLY
  * The server's certificate must come from CA and be for NAME. CRT and KEY are
  * the client's own, for a server that asks. "-" is for none: no check at all
  * without a CA, no check of the name, no SNI, no certificate of its own.
  * With "ticket" it keeps the ticket that the server gives it, and shows it on
  * the second connection to resume the session. With "id" it takes no ticket,
  * and shows the ID that a TLS 1.2 server gave the session. PSK is the file of a key that
- * it shares with the server, to use instead of certificates. EARLY is early or
+ * it shares with the server, to use instead of certificates, and FRESH is with or
+ * without: whether they do a fresh key exchange too. EARLY is early or
  * "-": whether it sends the second connection's request as early data. */
 #include "lab.h"
 
@@ -92,8 +93,8 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
 
 int main(int argc, char **argv)
 {
-    if (argc != 15) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK EARLY\n", argv[0]);
+    if (argc != 16) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK FRESH EARLY\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -138,7 +139,7 @@ int main(int argc, char **argv)
     }
     lab_psk psk;
     if (strcmp(argv[13], "-") != 0) {
-        if (lab_read_psk(argv[13], &psk, &conf) != 0) {
+        if (lab_read_psk(argv[13], &psk, argv[14], &conf) != 0) {
             return 2;
         }
         if ((ret = mbedtls_ssl_conf_psk(&conf, psk.key, sizeof psk.key, (const unsigned char *)psk.identity,
@@ -156,7 +157,7 @@ int main(int argc, char **argv)
     if (by_id) {
         mbedtls_ssl_conf_session_tickets(&conf, MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
     }
-    int early = strcmp(argv[14], "early") == 0;
+    int early = strcmp(argv[15], "early") == 0;
     if (early) {
         mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_ENABLED);
     }

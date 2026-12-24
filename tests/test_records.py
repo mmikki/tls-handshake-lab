@@ -20,6 +20,7 @@ SETUPS = [
     {"resume": "yes", "early": "yes"},
     {"server_groups": "secp256r1"},
     {"psk": "same", "ciphers": "chacha20"},
+    {"psk": "same", "fresh": "none", "ciphers": "aes128"},
 ]
 
 

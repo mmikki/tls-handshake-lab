@@ -13,7 +13,7 @@ MUTUAL = {"client_auth": "required", "client_cert": "good"}
 SETUPS = [
     {}, {"server_groups": "secp256r1"}, {"groups": "secp256r1,x25519"}, {"key": "rsa2048"}, {"key": "p384"},
     {"ciphers": "aes256"}, {"server_ciphers": "aes128"}, {"server_alpn": "hello/1,hello/2"}, {"alpn": "none"},
-    MUTUAL, MUTUAL | {"ciphers": "aes256"}, {"psk": "same"}, {"resume": "yes"}, {"resume": "lost"},
+    MUTUAL, MUTUAL | {"ciphers": "aes256"}, {"psk": "same"}, {"psk": "same", "fresh": "none"}, {"resume": "yes"}, {"resume": "lost"},
 ]  # fmt: skip
 
 

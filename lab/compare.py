@@ -44,6 +44,14 @@ def orders(timeline: list[dict]) -> str:
     return f"{len(done)}" + (f", and {copied} of them was a copy that an attacker sent" if copied else "")
 
 
+def leaked(timeline: list[dict]) -> str:
+    """What someone could read who recorded the connection, and got the pre-shared key later."""
+    if not any(e["event"] == "lab.leaked" for e in timeline):
+        return "no key leaked"
+    opened = {"client": "the request", "server": "the answer"}
+    return " and ".join(opened[e["sender"]] for e in timeline if e["event"] == "wire.opened") or "nothing"
+
+
 def facts(timeline: list[dict]) -> dict[str, str]:
     """What came of a run, by what the page calls it. Of a run that connects
     twice, what is counted is the second connection, and what an attacker does
@@ -83,6 +91,7 @@ def facts(timeline: list[dict]) -> dict[str, str]:
         "Bytes of handshake messages": f"{size['client']} from the client, {size['server']} from the server",
         "Certificates the client checked": str(checked),
         "What anyone on the path can read": ", ".join(clear) or "nothing",
+        "What the leaked key opened": leaked(whole),
         "TLS version": hello.get("version", NOT_REACHED),
         "Cipher suite": hello.get("cipher_suite", NOT_REACHED),
         "Application protocol": (connected["alpn"] or "none") if connected else NOT_REACHED,

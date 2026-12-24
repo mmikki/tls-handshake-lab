@@ -12,8 +12,8 @@ selected, and beside the diagram is what it does and why.](docs/diagram.png)
 
 **What you can try:**
 - **Lessons:** a forged certificate, a forgotten intermediate, a client that
-  checks nothing, a resumed session, a request that an attacker sends twice, an
-  older server, and many more.
+  checks nothing, a resumed session, a request that an attacker sends twice, a
+  key that leaks and opens an old recording, an older server, and many more.
 - **Your own setup:** the host names (SNI), the protocols (ALPN), the TLS
   versions, ciphers and groups of each side, tickets, early data and pre-shared keys. If the
   choices don't fit together, the page says why before you run them.
@@ -56,6 +56,7 @@ python3 lab/run.py --broken missing-intermediate      # a certificate refused
 python3 lab/run.py --client-auth required --client-cert good  # the client proves itself too
 python3 lab/run.py --resume yes                       # connects again with a ticket, without certificates
 python3 lab/run.py --resume yes --early replayed      # early data, and an attacker who sends a copy of it
+python3 lab/run.py --psk same --fresh none --leak later  # a pre-shared key alone, and who gets it later
 python3 lab/run.py --setup my-setup.json              # one saved from the web application
 python3 lab/run.py --help                             # every choice
 ```

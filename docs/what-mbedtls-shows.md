@@ -159,6 +159,14 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   in TLS 1.3 Mbed TLS's server answers `missing_extension`, as it goes on to
   try a handshake with certificates, and this client offered none. In TLS 1.2
   it answers `unknown_psk_identity`.
+- **A pre-shared key without a fresh key exchange** works in both versions. In
+  TLS 1.3 the client offers it if that is the only mode it is set to
+  (`psk_ke`), and then sends neither a key share nor its groups. In TLS 1.2
+  suites of their own say so, and here Mbed TLS has AES-GCM too. Mbed TLS dumps
+  no premaster secret for these, only the master secret.
+  What is lost is forward secrecy, and the lab shows it: a program with only the
+  recorded records and the key makes every other key itself, and reads the
+  connection (`lab/eavesdropper.py`).
 - **The secret of TLS 1.2's key exchange isn't shown with a pre-shared key.**
   Mbed TLS makes the master secret from both in one step, and dumps that only.
 
@@ -220,4 +228,3 @@ notes (`docs/architecture/authentication-and-resumption.md`).
 2. **The debug texts are tied to the pinned release.** The tests are there to
    fail when a new release changes the ones that are read, and
    [the guide](moving-mbedtls.md) says how to move.
-3. **Not looked at yet:** a pre-shared key without a fresh key exchange.
