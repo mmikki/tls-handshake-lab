@@ -27,6 +27,9 @@ def protocols(*others: str) -> dict[str, str]:
 # Each kind of cipher, as the numbers of its suites: TLS 1.3's, then 1.2's with
 # ECDSA and with RSA.
 SUITES = {"aes128": (0x1301, 0xC02B, 0xC02F), "aes256": (0x1302, 0xC02C, 0xC030), "chacha20": (0x1303, 0xCCA9, 0xCCA8)}
+# The same with a pre-shared key and a fresh key exchange. In TLS 1.2 Mbed TLS
+# has one with ChaCha20, and none with AES-GCM.
+PSK_SUITES = {"aes128": (0x1301,), "aes256": (0x1302,), "chacha20": (0x1303, 0xCCAC)}
 CIPHERS = {
     "": "all that Mbed TLS has",
     "aes128": "AES-128-GCM only",
@@ -149,6 +152,17 @@ CERTIFICATES = {
     ),
 }
 BOTH = {
+    "psk": Choice(
+        "Pre-shared key",
+        "A key that both sides were given beforehand, as small devices often are. It proves who each one is, so nobody "
+        "shows a certificate, and what the setup says of certificates doesn't matter.",
+        {
+            "": "none: they use certificates",
+            "same": "both have the same one",
+            "other-key": "both have one for device-1, but not the same",
+            "unknown": "the server has none for this client",
+        },
+    ),
     "tls": Choice(
         "TLS version",
         "TLS 1.3 needs one round trip less than 1.2, and encrypts the certificate.",
@@ -207,6 +221,10 @@ PRESETS = [
      {"resume": "lost"}),
     ("Who was that client again?", "Mutual TLS, and a ticket. After it, this server no longer knows the client.",
      {"client_auth": "required", "client_cert": "good", "resume": "yes"}),
+    ("A key instead of certificates", "Both have the same key from before. It proves who they are, and nobody signs.",
+     {"psk": "same"}),
+    ("The right name, the wrong key", "The client says it is device-1, but its key isn't the one the server has for it.",
+     {"psk": "other-key"}),
     ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
      {"tls": "1.2"}),
 ]  # fmt: skip
@@ -230,6 +248,9 @@ def checked(given: dict) -> dict[str, str]:
         raise ValueError("There is no intermediate to trust: choose one or two, or trust the root.")
     if setup["trusts"] and setup["broken"] == "untrusted-root":
         raise ValueError(f"The mistake says that {BROKEN['untrusted-root']}, so leave whom it trusts at Lab Root.")
+    if setup["psk"] and (setup["broken"] or setup["client_auth"]):
+        what = "make a mistake in" if setup["broken"] else "ask the client for"
+        raise ValueError(f"With a pre-shared key there is no certificate to {what}: choose one or the other.")
     return setup
 
 

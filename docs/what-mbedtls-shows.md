@@ -114,6 +114,20 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   check for this (`ssl_pick_cert`) compares numbers of two different kinds,
   and seems never to apply.
 
+- **A pre-shared key narrows the ciphers.** In TLS 1.3 it goes with one hash,
+  SHA-256 unless both sides agreed on another (RFC 8446, 4.2.11), so
+  AES-256-GCM, which goes with SHA-384, can't be used. The RFC says that a
+  server must choose a key and a cipher that fit. Mbed TLS's server checks the
+  client's proof with the wrong hash instead, and answers `decrypt_error`, as
+  if the key was wrong. In TLS 1.2 Mbed TLS has no AES-GCM cipher with both a
+  pre-shared key and a fresh key exchange, only ChaCha20-Poly1305.
+- **What becomes of a pre-shared key that the server doesn't know** differs:
+  in TLS 1.3 Mbed TLS's server answers `missing_extension`, as it goes on to
+  try a handshake with certificates, and this client offered none. In TLS 1.2
+  it answers `unknown_psk_identity`.
+- **The secret of TLS 1.2's key exchange isn't shown with a pre-shared key.**
+  Mbed TLS makes the master secret from both in one step, and dumps that only.
+
 - **One name serves for both the SNI and the check.** `mbedtls_ssl_set_hostname`
   sets the host that the client asks for and the one that the certificate must
   name, so a client can't leave out one of them only. That is a safe default.
@@ -142,4 +156,5 @@ upstream. The tests expect them, so an update that fixes one will show.
    messages' bytes itself.
 2. **The debug texts are tied to the pinned release.** The tests are there to
    fail when a new release changes the ones that are read.
-3. **Not looked at yet:** pre-shared keys of one's own, and early data.
+3. **Not looked at yet:** early data, and a pre-shared key without a fresh
+   key exchange.

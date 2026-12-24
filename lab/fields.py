@@ -53,6 +53,7 @@ SUITES = {  # those Mbed TLS 4.1.2 offers
     0xC0AF: "TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8",
     0xCCA8: "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
     0xCCA9: "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+    0xCCAC: "TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256",
 }
 GROUPS = {
     0x0017: "secp256r1", 0x0018: "secp384r1", 0x0019: "secp521r1", 0x001A: "brainpoolP256r1",
@@ -139,10 +140,18 @@ def extensions(data: Bytes, sender: str) -> dict:
                 if sender != "HelloRetryRequest":
                     shares.part(2)
             fields["key_share"] = ", ".join(groups)
-        elif kind == 41 and sender == "ClientHello":  # TLS 1.3's tickets
-            fields["ticket"] = f"{len(body.part(2).part(2).data)} bytes"
+        elif kind == 41 and sender == "ClientHello":  # TLS 1.3's tickets, and keys from beforehand
+            identities, fields["identities"] = body.part(2), []
+            while identities:
+                identity = identities.part(2).data
+                if identities.number(4):  # the ticket's age, which another key has none of (RFC 8446, 4.2.11)
+                    fields["ticket"] = f"{len(identity)} bytes"
+                    fields["identities"].append("the ticket")
+                else:
+                    fields["psk"] = identity.decode("ascii", "replace")
+                    fields["identities"].append(fields["psk"])
         elif kind == 41:
-            fields["resumed"] = True
+            fields["selected_identity"] = body.number(2)
         elif kind == 35 and body:  # TLS 1.2's; an empty one says that the sender knows tickets
             fields["ticket"] = f"{len(body.data)} bytes"
         elif kind == 10:
@@ -267,12 +276,18 @@ def decode(message: str, data: bytes, tls13: bool) -> dict:
         fields = certificate_request(body, tls13)
     elif message == "CertificateVerify":
         fields = signature(body)
-    elif message == "ServerKeyExchange":  # ECDHE, the only kind the lab's certificates lead to
+    elif message == "ServerKeyExchange":  # ECDHE, the only kind the lab's suites lead to
+        # With a pre-shared key, a hint comes first, which Mbed TLS leaves empty, and no signature follows (RFC 5489, 2).
+        hint = {"psk_hint": body.part(2).data.decode("ascii", "replace")} if body.data[:1] == b"\0" else {}
         if body.number(1) != 3:
             return {}
-        fields = {"key_share": name(GROUPS, body.number(2)), "public_key": body.part(1).data.hex(), **signature(body)}
+        fields = {**hint, "key_share": name(GROUPS, body.number(2)), "public_key": body.part(1).data.hex()}
+        if not hint:
+            fields |= signature(body)
     elif message == "ClientKeyExchange":
-        fields = {"public_key": body.part(1).data.hex()}
+        # The same: the identity comes first, and its length has two bytes. No public key is empty.
+        psk = {"psk": body.part(2).data.decode("ascii", "replace")} if body.data[:1] == b"\0" else {}
+        fields = {**psk, "public_key": body.part(1).data.hex()}
     elif message == "Finished":
         fields = {"verify_data": body.take(len(body.data)).hex()}
     else:

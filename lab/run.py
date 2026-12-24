@@ -9,6 +9,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --key rsa2048 --intermediates 2 --names wildcard
     python3 lab/run.py --sni none                         # the client doesn't say which host it wants
     python3 lab/run.py --broken wrong-name --checks no-name
+    python3 lab/run.py --psk same                         # a key that both have, and no certificates
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
 Each run gets its own directory under runs/, with its certificates and keys, the
@@ -32,7 +33,7 @@ from pathlib import Path
 from certificates import BROKEN, HOSTS, Certificates, make_certificates
 from messages import messages
 from report import write_report
-from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, SUITES, UNSAID, checked, dump, load
+from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, PSK_SUITES, SUITES, UNSAID, checked, dump, load
 from wireshark import CAPTURE, write_capture
 
 ROOT = Path(__file__).parents[1]
@@ -50,10 +51,21 @@ def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
             IMAGE, *command]  # fmt: skip
 
 
-def numbers(ciphers: str, groups: str) -> tuple[str, str]:
+def numbers(ciphers: str, groups: str, psk: str) -> tuple[str, str]:
     """A side's cipher suites and groups, as its program takes them."""
     ids = [GROUPS[g] for g in groups.split(",") if g]
-    return tuple(",".join(map(str, found)) or "-" for found in (SUITES.get(ciphers, ()), ids))
+    suites = SUITES.get(ciphers, ())
+    if psk:  # Mbed TLS's own list would let the server choose one with certificates
+        suites = PSK_SUITES[ciphers] if ciphers else [suite for kind in PSK_SUITES.values() for suite in kind]
+    return tuple(",".join(map(str, found)) or "-" for found in (suites, ids))
+
+
+def make_psks(directory: Path, psk: str) -> None:
+    """Writes the key that each side has beforehand, and the identity it is for."""
+    key = secrets.token_hex(32)
+    (directory / "client.psk").write_text(f"device-1:{key}\n")
+    identity = "device-2" if psk == "unknown" else "device-1"
+    (directory / "server.psk").write_text(f"{identity}:{key if psk == 'same' else secrets.token_hex(32)}\n")
 
 
 def wait_for(path: Path, text: str, process: subprocess.Popen) -> None:
@@ -99,6 +111,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         setup["key"], setup["ca_key"], int(setup["intermediates"]), setup["names"], setup["broken"] or None,
         setup["client_cert"] or None, setup["trusts"], setup["server_trusts"],
     ))  # fmt: skip
+    if setup["psk"]:
+        make_psks(certs, setup["psk"])
     server_name, client_name = f"lab-{ident}-server", f"lab-{ident}-client"
     # The server has no network but its own loopback, and the client joins it:
     # there is no route outside to close (SEC-1).
@@ -124,11 +138,12 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     PORT,
                     tls,
                     setup["server_alpn"],
-                    *numbers(setup["server_ciphers"], setup["server_groups"]),
+                    *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"]),
                     setup["client_auth"] or "no",
                     "/certs/devices.crt",
                     {"": "none", "yes": "keep", "lost": "lose"}[setup["resume"]],
                     "ignore" if setup["broken"] == "wrong-usage-sent" else "mind",
+                    "/certs/server.psk" if setup["psk"] else "-",
                     *hosts,
                 ),
                 stderr=server_log,
@@ -136,7 +151,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             wait_for(logs["server"], '"lab.listening"', server)
             asked["client"] = time.monotonic()
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
-                                     ca, *names, offered, *numbers(setup["ciphers"], setup["groups"]), *own, "again" if setup["resume"] else "once"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"]), *own, "again" if setup["resume"] else "once",
+                                     "/certs/client.psk" if setup["psk"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
         late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items()}
     finally:
@@ -160,7 +176,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     title = f"TLS {tls}::{asking}, offering {offered.replace(',', ', ') or 'no protocol'}"
     if setup["broken"]:
         title += f": {BROKEN[setup['broken']]}"
-    if setup["checks"]:
+    if setup["psk"]:
+        title += f", with a pre-shared key: {CHOICES['psk'].options[setup['psk']]}"
+    elif setup["checks"]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["resume"]:
         title += ", twice"

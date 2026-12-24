@@ -1,11 +1,12 @@
 /* The lab's client: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|again
+ *   lab-client HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|again PSK
  * The server's certificate must come from CA and be for NAME. CRT and KEY are
  * the client's own, for a server that asks. "-" is for none: no check at all
  * without a CA, no check of the name, no SNI, no certificate of its own.
  * With "again" it keeps the ticket that the server gives it, and shows it on
- * the second connection to resume the session. */
+ * the second connection to resume the session. PSK is the file of a key that
+ * it shares with the server, to use instead of certificates. */
 #include "lab.h"
 
 #include <signal.h>
@@ -76,8 +77,8 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
 
 int main(int argc, char **argv)
 {
-    if (argc != 13) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|again\n", argv[0]);
+    if (argc != 14) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|again PSK\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -118,6 +119,16 @@ int main(int argc, char **argv)
          (ret = mbedtls_pk_parse_keyfile(&key, argv[11], NULL)) != 0 ||
          (ret = mbedtls_ssl_conf_own_cert(&conf, &own, &key)) != 0)) {
         return lab_fail("own certificate", ret);
+    }
+    lab_psk psk;
+    if (strcmp(argv[13], "-") != 0) {
+        if (lab_read_psk(argv[13], &psk, &conf) != 0) {
+            return 2;
+        }
+        if ((ret = mbedtls_ssl_conf_psk(&conf, psk.key, sizeof psk.key, (const unsigned char *)psk.identity,
+                                        strlen(psk.identity))) != 0) {
+            return lab_fail("pre-shared key", ret);
+        }
     }
     if (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0) {
         return lab_fail("alpn", ret);

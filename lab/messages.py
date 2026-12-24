@@ -23,7 +23,7 @@ MESSAGES = {1: "ClientHello", 2: "ServerHello", 4: "NewSessionTicket", 8: "Encry
 ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40: "handshake_failure", 41: "no_certificate",
           42: "bad_certificate", 43: "unsupported_certificate", 45: "certificate_expired", 46: "certificate_unknown",
           48: "unknown_ca", 50: "decode_error", 51: "decrypt_error", 70: "protocol_version", 80: "internal_error",
-          109: "missing_extension", 112: "unrecognized_name", 116: "certificate_required",
+          109: "missing_extension", 112: "unrecognized_name", 115: "unknown_psk_identity", 116: "certificate_required",
           120: "no_application_protocol"}  # fmt: skip
 
 _DUMP = re.compile(r"dumping '(.*)' \((\d+) bytes\)$")
@@ -43,6 +43,7 @@ class Reader:
         """A new connection: nothing of the one before is left."""
         self.connection += 1
         self.offered: str | None = None  # the session id of a ClientHello that has a ticket
+        self.identities: list[str] = []  # what a TLS 1.3 ClientHello names, to go on from or to share a key by
         self.dump: tuple[float, str, int, bytes] | None = None  # a dump still being read
         self.writing = self.reading = DATA  # the content type of the encrypted record written or read
         self.encrypting = False
@@ -151,11 +152,19 @@ class Reader:
             self.tls13 = fields.get("version") == "TLS 1.3"
             if fields.get("retry"):  # on the wire, a ServerHello with a fixed random
                 name, self.retried = "HelloRetryRequest", True
-            elif self.offered is not None and not fields.get("resumed"):
-                # In TLS 1.2, a server that resumes sends the client's session id back (RFC 5077, 3.4).
-                fields["resumed"] = not self.tls13 and fields.get("session_id") == self.offered
+            else:
+                chosen = fields.pop("selected_identity", None)
+                taken = self.identities[chosen] if chosen is not None and chosen < len(self.identities) else None
+                if self.offered is not None:
+                    # In TLS 1.2, a server that resumes sends the client's session id back (RFC 5077, 3.4).
+                    fields["resumed"] = (
+                        taken == "the ticket" if self.tls13 else fields.get("session_id") == self.offered
+                    )
+                if taken is not None and taken != "the ticket":
+                    fields["psk"] = taken
         elif name == "ClientHello":
             self.offered = fields.get("session_id", "") if "ticket" in fields else None
+            self.identities = fields.get("identities", [])
             if self.retried:
                 fields["after_retry"] = True
         self.found.append({"t": t, "program": self.program, "connection": self.connection, "way": way, "message": name, "encrypted": encrypted,

@@ -10,7 +10,19 @@ import urllib.parse
 import pytest
 import web
 
-WARNINGS = ("host", "name", "alpn", "ciphers", "groups", "curve", "client", "issuer", "client-curve")
+WARNINGS = (
+    "host",
+    "name",
+    "alpn",
+    "ciphers",
+    "groups",
+    "curve",
+    "client",
+    "issuer",
+    "client-curve",
+    "key",
+    "key-cipher",
+)
 
 
 @pytest.fixture(scope="module")

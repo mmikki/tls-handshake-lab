@@ -89,6 +89,16 @@ LESSONS = {
         WORKED | {CHECKED: "0"},
         lambda t: ["CN=device-1" in answer for answer in answers(t)] == [True, False],
     ),
+    "A key instead of certificates": (
+        WORKED | {CHECKED: "0"},
+        lambda t: "CertificateVerify" not in {m["message"] for m in messages(t, "client")}
+        and find(t, "lab.psk", "client")[0]["key"] == find(t, "lab.psk", "server")[0]["key"],
+    ),
+    "The right name, the wrong key": (
+        {ALERTS: "decrypt_error, from the server"},
+        lambda t: find(t, "tls.psk", "server")[0]["result"] == "known"
+        and find(t, "lab.psk", "client")[0]["key"] != find(t, "lab.psk", "server")[0]["key"],
+    ),
     "The older handshake": (
         WORKED | {TRIPS: "2"},
         lambda t: "Certificate" in facts(t)[READABLE].split(", ") and find(t, "tls.connected", "client")[0]["version"] == "TLSv1.2",

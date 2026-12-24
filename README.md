@@ -16,7 +16,8 @@ what it does and why, with links to the RFCs. The keys are there too, and on
 request each secret that they come from. In the web application you
 choose the host name, the protocols, the TLS version, the ciphers and key
 exchange, the certificates of both sides, with a mistake if you like, and what
-each side checks and whom it trusts. If the choices don't fit together, the page
+each side checks and whom it trusts, or a key that both have beforehand
+instead of certificates. If the choices don't fit together, the page
 says why before you run them. A setup can be saved as a file, shared and run again, and two
 runs can be shown side by side, such as the same setup in TLS 1.2 and 1.3.
 The plan is in [docs/requirements.md](docs/requirements.md), and what Mbed
@@ -49,6 +50,7 @@ python3 lab/run.py --server-groups secp256r1          # the client guesses wrong
 python3 lab/run.py --sni none                         # the client doesn't say which host it wants
 python3 lab/run.py --broken wrong-name --checks no-name  # and doesn't notice that it got another's
 python3 lab/run.py --resume yes                       # connects again with a ticket, without certificates
+python3 lab/run.py --psk same                         # a key that both have beforehand, and no certificates
 python3 lab/run.py --setup my-setup.json              # one saved from the web application
 python3 lab/run.py --broken missing-intermediate      # a certificate refused; --help lists them
 ```

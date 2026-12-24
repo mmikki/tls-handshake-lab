@@ -29,7 +29,7 @@ except ImportError:
 PEER = {"client": "server", "server": "client"}
 # What the diagram shows beside a message. The rest is a click away.
 SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "signature_algorithm", "subjects",
-         "authorities", "ticket", "resumed", "alert_level", "undecoded")  # fmt: skip
+         "authorities", "psk", "ticket", "resumed", "alert_level", "undecoded")  # fmt: skip
 
 
 # The diagram's words for a handshake, in place of those for a device under test.
@@ -99,7 +99,14 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "another key for tickets", "it can't open the old ones", True
     if kind == "tls.sni":
         good = bool(e["chosen"])
+        if good and e.get("by_key"):
+            return f"SNI: {e['asked']}", "it answers as this host", good
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
+    if kind == "lab.psk":
+        return f"has a key for {e['identity']}", f"{e['key'][:16]}\u2026", True
+    if kind == "tls.psk":
+        good = e["result"] == "known"
+        return f"a key for {e['identity']}?", "it has one" if good else "it has none", good
     if kind == "tls.keys":
         return e["name"], f"from the {e['made_from']}", True
     if kind == "tls.connected":
@@ -138,16 +145,21 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
         if m["message"] == "unreadable record":
             # It is one that the other side sent, so it isn't an arrow of its
             # own. One sent in the clear has the same bytes; of one sent with
-            # other keys, only the peer's last alert before it can be meant.
+            # other keys, only the peer's last alert before it can be meant, if there is one.
             earlier = [(o, s) for o, s in zip(told, steps, strict=True)
                        if o["way"] == "sent" and o["program"] == PEER[program] and o["t"] <= m["t"]]  # fmt: skip
             same = [s for o, s in earlier if o["bytes"] == m["bytes"]]
-            alerts = [s for o, s in earlier if o["encrypted"] and o["message"].startswith("Alert ")]
-            if found := same or alerts[-1:]:
+            sealed = [(o, s) for o, s in earlier if o["encrypted"]]
+            alerts = [s for o, s in sealed if o["message"].startswith("Alert ")]
+            # With another pre-shared key in TLS 1.2, it is the first encrypted one: the Finished.
+            finished = [s for o, s in sealed if o["message"] == "Finished"]
+            if found := same or alerts[-1:] or finished[-1:]:
                 event["message"] = found[0][2]["message"]
                 found[0][2][f"read_by_{program}"] = False
+    by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, program, event) in zip(told, steps, strict=True):
-        event["about"] = explain.message(event["message"], sender(m, program), {**m["fields"], **event}, tls13)
+        fields = {**m["fields"], **event, "by_key": by_key}
+        event["about"] = explain.message(event["message"], sender(m, program), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
     connection = dict.fromkeys(PEER, 1)
@@ -157,16 +169,21 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
             connection[e["program"]] += 1
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
+        if e["event"] == "tls.sni" and by_key:
+            e = {**e, "by_key": True}
         # The secrets are told with where they come from, by keys() below.
         if e["event"] not in ("mbedtls.debug", "tls.secret") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program")}
             now = connection[e["program"]]
-            about = explain.event(e, tls13, now in asked, now in resumed and now - 1 in asked)
+            forgotten = (
+                "key" if by_key and now in resumed else "certificate" if now in resumed and now - 1 in asked else ""
+            )
+            about = explain.event(e, tls13, now in asked, forgotten)
             steps.append((e["t"], e["program"], {"level": level, **fields, "about": about}))
     for e in (k for program in PEER for k in keys(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
-        about = explain.derived(e, tls13, e["connection"] in resumed)
+        about = explain.derived(e, tls13, e["connection"] in resumed, by_key)
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": about}))
     for _, _, event in steps:
         if event["about"] is None:

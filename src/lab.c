@@ -94,6 +94,7 @@ static void on_debug(void *ctx, int level, const char *file, int line, const cha
 
 static int expecting; /* a client: has lab_expect been called? */
 static const char *expected;
+static int has_psk; /* there is no certificate to check */
 
 void lab_expect(const char *name)
 {
@@ -226,7 +227,7 @@ int lab_handshake(mbedtls_ssl_context *ssl)
             ret = mbedtls_ssl_handshake_step(ssl);
         }
         int after = ssl->MBEDTLS_PRIVATE(state);
-        if (ret == 0 && expecting && before == MBEDTLS_SSL_SERVER_CERTIFICATE && after != before) {
+        if (ret == 0 && expecting && !has_psk && before == MBEDTLS_SSL_SERVER_CERTIFICATE && after != before) {
             if ((mbedtls_ssl_get_verify_result(ssl) & MBEDTLS_X509_BADCERT_SKIP_VERIFY) != 0) {
                 lab_event("cert.unchecked", "skipped", "everything", NULL);
             } else if (expected == NULL) {
@@ -307,6 +308,29 @@ int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, cons
         }
         mbedtls_ssl_conf_groups(conf, group_ids);
     }
+    return 0;
+}
+
+int lab_read_psk(const char *path, lab_psk *psk, mbedtls_ssl_config *conf)
+{
+    char hex[2 * sizeof psk->key + 1];
+    FILE *f = fopen(path, "r");
+    int found = f != NULL && fscanf(f, "%32[^:]:%64[0-9a-f]", psk->identity, hex) == 2 && strlen(hex) == sizeof hex - 1;
+    if (f != NULL) {
+        fclose(f);
+    }
+    if (!found) {
+        fprintf(stderr, "%s has no pre-shared key\n", path);
+        return -1;
+    }
+    for (size_t i = 0; i < sizeof psk->key; i++) {
+        unsigned int byte = 0;
+        sscanf(hex + 2 * i, "%2x", &byte);
+        psk->key[i] = (unsigned char)byte;
+    }
+    mbedtls_ssl_conf_tls13_key_exchange_modes(conf, MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL);
+    has_psk = 1;
+    lab_event("lab.psk", "identity", psk->identity, "key", hex, NULL);
     return 0;
 }
 
