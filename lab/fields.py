@@ -172,6 +172,8 @@ def extensions(data: Bytes, sender: str) -> dict:
             fields["ticket"] = f"{len(body.data)} bytes"
         elif kind == 10:
             fields["groups"] = [name(GROUPS, g) for g in body.part(2).numbers()]
+        elif kind == 42:  # empty, but for how much a ticket allows
+            fields["early_data"] = f"{body.number(4)} bytes at most" if sender == "NewSessionTicket" else "yes"
         elif kind == 47:
             fields["authorities"] = common_names(body.part(2))
         elif kind == 11:
@@ -299,7 +301,7 @@ def new_session_ticket(body: Bytes, tls13: bool) -> dict:
         fields |= {"age_add": body.number(4), "nonce": body.part(1).data.hex()}
     fields["ticket"] = f"{len(body.part(2).data)} bytes"
     if tls13:
-        body.part(2)  # its extensions
+        fields |= extensions(body.part(2), "NewSessionTicket")
     return fields
 
 
@@ -312,7 +314,7 @@ def decode(message: str, data: bytes, tls13: bool) -> dict:
     text; long lists are lists."""
     if message.startswith("Alert "):
         return {"alert_level": {1: "warning", 2: "fatal"}.get(data[0], str(data[0])), "alert_number": data[1]}
-    if message in ("ChangeCipherSpec", "ApplicationData", "unreadable record"):
+    if message in ("ChangeCipherSpec", "ApplicationData", "EndOfEarlyData", "unreadable record"):
         return {}
     whole = Bytes(data)
     whole.number(1)

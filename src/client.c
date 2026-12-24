@@ -1,13 +1,14 @@
 /* The lab's client: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK
+ *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK EARLY
  * The server's certificate must come from CA and be for NAME. CRT and KEY are
  * the client's own, for a server that asks. "-" is for none: no check at all
  * without a CA, no check of the name, no SNI, no certificate of its own.
  * With "ticket" it keeps the ticket that the server gives it, and shows it on
  * the second connection to resume the session. With "id" it takes no ticket,
  * and shows the ID that a TLS 1.2 server gave the session. PSK is the file of a key that
- * it shares with the server, to use instead of certificates. */
+ * it shares with the server, to use instead of certificates. EARLY is early or
+ * "-": whether it sends the second connection's request as early data. */
 #include "lab.h"
 
 #include <signal.h>
@@ -23,8 +24,11 @@ static int kept; /* is there a session to go on from? */
 
 /* One connection, which goes on from `session` if there is one. If `keep`, what
  * a later one needs to go on from this one is put there. */
-static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_session *session, int keep)
+static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_session *session, int keep, int early)
 {
+    /* An order, unlike a greeting, makes a difference if it is done twice. */
+    const char *request = early ? "order!" : "hello?";
+    lab_early_send(early ? request : NULL);
     mbedtls_net_context conn;
     mbedtls_ssl_context ssl;
     mbedtls_net_init(&conn);
@@ -53,11 +57,16 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
         }
         kept = 1;
     }
-    static const char request[] = "hello?";
-    if ((ret = mbedtls_ssl_write(&ssl, (const unsigned char *)request, sizeof request - 1)) < 0) {
-        return lab_fail("write", ret);
+    int sent = early ? mbedtls_ssl_get_early_data_status(&ssl) : MBEDTLS_SSL_EARLY_DATA_STATUS_NOT_INDICATED;
+    if (sent != MBEDTLS_SSL_EARLY_DATA_STATUS_NOT_INDICATED) {
+        lab_event("tls.early_data", "result", sent == MBEDTLS_SSL_EARLY_DATA_STATUS_ACCEPTED ? "taken" : "refused", NULL);
     }
-    lab_event("app.request", "text", request, NULL);
+    if (sent != MBEDTLS_SSL_EARLY_DATA_STATUS_ACCEPTED) {
+        if ((ret = mbedtls_ssl_write(&ssl, (const unsigned char *)request, strlen(request))) < 0) {
+            return lab_fail("write", ret);
+        }
+        lab_event("app.request", "text", request, NULL);
+    }
     unsigned char answer[512];
     do {
         /* A TLS 1.3 server may send session tickets before its answer. */
@@ -83,8 +92,8 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
 
 int main(int argc, char **argv)
 {
-    if (argc != 14) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK\n", argv[0]);
+    if (argc != 15) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK EARLY\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -147,12 +156,16 @@ int main(int argc, char **argv)
     if (by_id) {
         mbedtls_ssl_conf_session_tickets(&conf, MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
     }
-    if ((ret = hello(argv, &conf, &session, again)) != 0) {
+    int early = strcmp(argv[14], "early") == 0;
+    if (early) {
+        mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_ENABLED);
+    }
+    if ((ret = hello(argv, &conf, &session, again, 0)) != 0) {
         return ret;
     }
     if (again) {
         lab_event("lab.reconnect", "with", !kept ? "nothing" : by_id ? "session id" : "ticket", NULL);
-        if ((ret = hello(argv, &conf, &session, 0)) != 0) {
+        if ((ret = hello(argv, &conf, &session, 0, early)) != 0) {
             return ret;
         }
     }

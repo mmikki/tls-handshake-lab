@@ -10,7 +10,7 @@ them it was. An alert with none of these causes is left without one.
 from __future__ import annotations
 
 from choices import choices
-from messages import messages
+from messages import PEERS, TOO_MUCH, messages
 
 # The checks of a certificate that give each alert, as mbedtls_ssl_verify_certificate picks it.
 CHECKS = {
@@ -41,7 +41,7 @@ def unread(told: list[dict]) -> list[tuple[int, int]]:
         # one, or with another pre-shared key in TLS 1.2, the first encrypted
         # one: the Finished.
         earlier = [(j, o) for j, o in enumerate(told)
-                   if o["way"] == "sent" and o["program"] != m["program"] and o["t"] <= m["t"]]  # fmt: skip
+                   if o["way"] == "sent" and o["program"] == m["peer"] and o["connection"] == m["connection"] and o["t"] <= m["t"]]  # fmt: skip
         same = [j for j, o in earlier if o["bytes"] == m["bytes"]]
         alerts = [j for j, o in earlier if o["encrypted"] and o["message"].startswith("Alert ")]
         finished = [j for j, o in earlier if o["encrypted"] and o["message"] == "Finished"]
@@ -95,6 +95,8 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
     if any(e["what"] == CHOSEN.get(alert) and not e["chosen"] for e in chosen):
         return f"no {CHOSEN[alert]} in common"
     said = [e["text"] for e in before if e["event"] == "mbedtls.debug"]
+    if alert == "unexpected_message" and any(text.startswith(TOO_MUCH) for text in said):
+        return "early data, which it should have skipped"
     if alert == "decrypt_error" and any(text.startswith("Invalid binder") for text in said):
         return f"the {other}'s proof doesn't fit the key"
     if alert == "decrypt_error" and any(text.startswith("No matched ciphersuite") for text in said):
@@ -106,8 +108,8 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
 
 def causes(timeline: list[dict]) -> dict[tuple[str, float], str]:
     """The cause of each alert sent whose cause is known, by its sender and its time."""
-    told = {program: messages(timeline, program) for program in ("client", "server")}
-    both = told["client"] + told["server"]
+    told = {program: messages(timeline, program) for program in PEERS}
+    both = [m for own in told.values() for m in own]
     misread = {id(both[i]): both[j]["message"] for i, j in unread(both)}
     chosen = choices(timeline)
     found = {}

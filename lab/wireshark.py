@@ -16,11 +16,12 @@ import time
 from pathlib import Path
 
 from keys import connections, dumps
+from messages import ATTACK, ATTACKER
 
 CAPTURE, KEYS = "capture.pcapng", "keys.log"
 COMMENT = (
     "Made by tls-handshake-lab. The TLS records are those that the client and the server sent, at the times they sent "
-    "them. The TCP and IP around them were made up afterwards, with the connection's opening and closing. "
+    "them, and those that an attacker copied, if the run has one. The TCP and IP around them were made up afterwards, with the connection's opening and closing. "
     "The keys are in this file: they were made for this run, and are never used again."
 )
 ADDRESS = bytes([127, 0, 0, 1])
@@ -39,17 +40,23 @@ def sent(timeline: list[dict]) -> list[list[tuple[float, str, bytes]]]:
             found[number] += [
                 (t, program, data) for t, name, data in dumps(events) if name == "output record sent to network"
             ]
+    copies = [(e["t"], ATTACKER, bytes.fromhex(e["bytes"])) for e in timeline
+              if e["event"] == "wire.record" and e["way"] == "sent"]  # fmt: skip
+    if copies:
+        found[ATTACK - 1] += copies
     return [sorted(records, key=lambda r: r[0]) for records in found if records]
 
 
 def key_log(timeline: list[dict]) -> str:
-    """The secrets as Wireshark reads them, one from each side being enough."""
-    lines = (
-        f"{e['name']} {e['client_random']} {e['secret']}\n"
-        for e in timeline
-        if e["event"] == "tls.secret" and e["name"] != "UNKNOWN"
-    )
-    return "".join(dict.fromkeys(lines))
+    """The secrets as Wireshark reads them, one from each side being enough.
+    It finds them by the client's random value, and a copy of the client's
+    hello has the same one. So the first secret of a name counts: of the
+    attacker's connection, Wireshark can open only the early data."""
+    found: dict[tuple[str, str], str] = {}
+    for e in timeline:
+        if e["event"] == "tls.secret" and e["name"] != "UNKNOWN":
+            found.setdefault((e["name"], e["client_random"]), e["secret"])
+    return "".join(f"{name} {random} {secret}\n" for (name, random), secret in found.items())
 
 
 def checksum(data: bytes) -> int:
@@ -83,7 +90,8 @@ def packets(timeline: list[dict]) -> list[tuple[float, bytes]]:
         ports = {"client": FIRST_CLIENT_PORT + index, "server": SERVER_PORT}
         numbers = {"client": 0, "server": 0}
 
-        def add(t: float, program: str, flags: int, data: bytes = b"", ports=ports, numbers=numbers) -> None:
+        def add(t: float, sender: str, flags: int, data: bytes = b"", ports=ports, numbers=numbers) -> None:
+            program = "server" if sender == "server" else "client"  # or the attacker, on a port of its own too
             other = "server" if program == "client" else "client"
             expected = numbers[other] if flags & ACK else 0
             found.append((t, packet(ports[program], ports[other], numbers[program], expected, flags, data)))

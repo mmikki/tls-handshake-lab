@@ -17,7 +17,7 @@ from fields import decode
 
 CCS, ALERT, HANDSHAKE, DATA = 20, 21, 22, 23
 CONTENT = {CCS: "ChangeCipherSpec", ALERT: "Alert", HANDSHAKE: "Handshake", DATA: "ApplicationData"}
-MESSAGES = {1: "ClientHello", 2: "ServerHello", 4: "NewSessionTicket", 8: "EncryptedExtensions", 11: "Certificate",
+MESSAGES = {1: "ClientHello", 2: "ServerHello", 4: "NewSessionTicket", 5: "EndOfEarlyData", 8: "EncryptedExtensions", 11: "Certificate",
             12: "ServerKeyExchange", 13: "CertificateRequest", 14: "ServerHelloDone", 15: "CertificateVerify",
             16: "ClientKeyExchange", 20: "Finished"}  # fmt: skip
 ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40: "handshake_failure", 41: "no_certificate",
@@ -27,7 +27,20 @@ ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40:
           120: "no_application_protocol"}  # fmt: skip
 
 # What Mbed TLS says before it writes a record, and the type of what is in it.
-WRITES = {"=> write handshake message": HANDSHAKE, "=> send alert message": ALERT, "=> write": DATA}
+# A write of data can have a ticket's message within it, and goes on after that.
+WRITES = {"=> write handshake message": HANDSHAKE, "<= write handshake message": DATA, "=> send alert message": ALERT,
+          "=> write": DATA, "=> write early_data": DATA}  # fmt: skip
+# What a server says when it leaves out a record of early data, and when it has read one.
+SKIPS = (
+    "EarlyData: deprotect and discard app data records.",
+    "EarlyData: Ignore application message before 2nd ClientHello",
+)
+TOO_MUCH, TAKEN = "EarlyData: Too much early data received", "Received early data"
+
+# The third connection to the server, if there is one, is from someone who
+# sends a copy of the client's early data (lab/attacker.py).
+ATTACKER, ATTACK = "attacker", 3
+PEERS = {"client": "server", "server": "client", ATTACKER: "server"}
 
 _DUMP = re.compile(r"dumping '(.*)' \((\d+) bytes\)$")
 _HEX = re.compile(r"[0-9a-f]{4}:  ((?:[0-9a-f]{2} )+)")
@@ -38,7 +51,7 @@ class Reader:
 
     def __init__(self, program: str):
         self.program = program
-        self.connection = 0
+        self.connection = ATTACK - 1 if program == ATTACKER else 0
         self.found: list[dict] = []
         self._connect()
 
@@ -53,12 +66,18 @@ class Reader:
         self.unread: tuple | None = None  # a record being decrypted; it stays here if that fails
         self.clear: tuple | None = None  # a record as it came, until it's known whether it is encrypted
         self.tls13 = False
+        self.early = False  # whether what is being written is early data
         self.retried = False  # whether the server has asked for another ClientHello
 
     def feed(self, event: dict) -> list[dict]:
         """The messages that one more event completes: none, for most."""
         if event["event"] == "mbedtls.debug":
             self._line(event["t"], event["text"])
+        elif event["event"] == "wire.record" and event["way"] == "sent":
+            data = bytes.fromhex(event["bytes"])
+            self.early = data[0] == DATA
+            # What is encrypted stays so: the attacker has no keys, and sends the record as it is.
+            self._add(event["t"], "sent", data[0], data if self.early else data[5:], self.early)
         elif event["event"] == "lab.reconnect":
             found = self.finish()
             self._connect()
@@ -98,7 +117,15 @@ class Reader:
 
     def _text(self, t: float, text: str) -> None:
         if text in WRITES:
-            self.writing = WRITES[text]
+            self.writing, self.early = WRITES[text], text == "=> write early_data"
+        elif text in SKIPS and (record := self.unread or self.clear):
+            self.unread = self.clear = None
+            self._found(record[0], record[1], "ApplicationData", record[3], True, early="skipped")
+        elif text.startswith(TOO_MUCH) and self.clear:  # before it gets to say that it skips it
+            record, self.clear = self.clear, None
+            self._found(record[0], record[1], "ApplicationData", record[3], True, early="too much")
+        elif text.startswith((TOO_MUCH, TAKEN)):
+            self.last["fields"]["early"] = "too much" if text.startswith(TOO_MUCH) else "taken"
         elif text == "=> decrypt buf" and self.clear is not None:
             # TLS 1.2 shows an encrypted record's type; 1.3 hides it.
             self.reading, self.unread, self.clear = self.clear[2], self.clear, None
@@ -140,13 +167,17 @@ class Reader:
             name = MESSAGES.get(data[0], f"handshake type {data[0]}")
         elif content == ALERT:
             name = f"Alert {ALERTS.get(data[1], data[1])}"
-        self._found(t, way, name, data, encrypted)
+        self._found(
+            t, way, name, data, encrypted, early="yes" if self.early and way == "sent" and content == DATA else ""
+        )
 
-    def _found(self, t: float, way: str, name: str, data: bytes, encrypted: bool) -> None:
+    def _found(self, t: float, way: str, name: str, data: bytes, encrypted: bool, early: str = "") -> None:
         try:
             fields = decode(name, data, self.tls13)
         except ValueError as e:
             fields = {"undecoded": str(e)}
+        if early:
+            fields["early"] = early
         if name == "ServerHello":
             self.tls13 = fields.get("version") == "TLS 1.3"
             if fields.get("retry"):  # on the wire, a ServerHello with a fixed random
@@ -166,8 +197,10 @@ class Reader:
             self.identities = fields.get("identities", [])
             if self.retried:
                 fields["after_retry"] = True
-        self.found.append({"t": t, "program": self.program, "connection": self.connection, "way": way, "message": name, "encrypted": encrypted,
-                           "bytes": data, "fields": fields})  # fmt: skip
+        peer = ATTACKER if (self.program, self.connection) == ("server", ATTACK) else PEERS[self.program]
+        self.last = {"t": t, "program": self.program, "connection": self.connection, "peer": peer, "way": way,
+                     "message": name, "encrypted": encrypted, "bytes": data, "fields": fields}  # fmt: skip
+        self.found.append(self.last)
 
 
 def messages(events: Iterable[dict], program: str) -> list[dict]:

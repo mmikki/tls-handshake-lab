@@ -107,6 +107,9 @@ def runs():
             yield pytest.param({"tls": tls, "psk": psk}, id=f"{tls}-key-{psk}")
         for resume in ("yes", "lost", "id", "id-lost"):
             yield pytest.param({"tls": tls, "psk": "same", "resume": resume}, id=f"{tls}-key-ticket-{resume}")
+        for early in ("yes", "refused", "replayed", "once"):
+            yield pytest.param({"tls": tls, "resume": "yes", "early": early}, id=f"{tls}-early-{early}")
+        yield pytest.param({"tls": tls, "resume": "lost", "early": "yes"}, id=f"{tls}-early-lost")
         yield pytest.param({"tls": tls, "trusts": "intermediate"}, id=f"{tls}-trusts-intermediate")
         for checks in ("no-name", "nothing"):
             yield pytest.param({"tls": tls, "checks": checks, "broken": "wrong-name"}, id=f"{tls}-checks-{checks}")

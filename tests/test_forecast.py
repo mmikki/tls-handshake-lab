@@ -7,6 +7,8 @@ from conftest import run
 from forecast import conflicts
 from scenario import CHOICES, checked
 
+LOST = {"resume": "lost", "early": "yes"}
+
 ONLY = {"client_auth": "required"}
 MUTUAL = ONLY | {"client_cert": "good"}
 OVER_ROOT, OVER_MIDDLE, OVER_CLIENT = ({f"{whose}_from": "2019-01-01", f"{whose}_until": "2020-01-01"}
@@ -45,6 +47,11 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
     "expected, choices",
     [
         ("host", {"sni": "other.example"}),
+        ("early 1.3", LOST),
+        ("early 1.3", LOST | {"psk": "same"}),
+        ("early 1.3", LOST | {"server_groups": "secp256r1"}),
+        ("", {"resume": "yes", "early": "yes", "server_groups": "secp256r1"}),
+        ("", {"resume": "yes", "early": "yes"}),
         ("name", {"sni": "none"}),
         ("", {"sni": "none", "checks": "no-name"}),
         ("", {"sni": "none", "names": "wildcard"}),
@@ -147,8 +154,8 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
 @pytest.mark.parametrize("tls", ["1.3", "1.2"])
 def test_a_setup_fails_if_the_page_warns_of_it_and_only_then(tls, expected, choices):
     setup = checked(choices | {"tls": tls})
-    if expected.endswith(" 1.2"):
-        expected = expected.removesuffix(" 1.2") if tls == "1.2" else ""
+    if expected.endswith((" 1.2", " 1.3")):  # in one version only
+        expected = expected[:-4] if expected.endswith(tls) else ""
     assert list(conflicts(setup)) == expected.split()
     _, timeline = run(**{"alpn": setup["alpn"], "server_alpn": setup["server_alpn"], **choices, "tls": tls})
     worked = sum(e["event"] == "lab.done" for e in timeline) == 2

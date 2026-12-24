@@ -21,7 +21,9 @@ ARG LAB_EVENTS
 ARG LAB_PATCHES=yes
 COPY patches /patches
 RUN [ "$LAB_PATCHES" = no ] || for p in /patches/*.patch; do patch -d /mbedtls -p1 --fuzz=0 < "$p" || exit 1; done
-RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=$LAB_EVENTS" -DCMAKE_INSTALL_PREFIX=/opt/mbedtls \
+# Early data is off in Mbed TLS's own configuration. The programs must be
+# compiled with the same one, as the library's structures depend on it.
+RUN cmake -S /mbedtls -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=-DMBEDTLS_SSL_EARLY_DATA $LAB_EVENTS" -DCMAKE_INSTALL_PREFIX=/opt/mbedtls \
         -DENABLE_TESTING=Off -DENABLE_PROGRAMS=Off \
     && cmake --build /build && cmake --install /build
 
@@ -29,13 +31,13 @@ FROM mbedtls AS programs
 ARG LAB_EVENTS
 COPY src /src
 RUN mkdir /out && for p in client server; do \
-        gcc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O1 $LAB_EVENTS -I/opt/mbedtls/include \
+        gcc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -O1 -DMBEDTLS_SSL_EARLY_DATA $LAB_EVENTS -I/opt/mbedtls/include \
             -o "/out/lab-$p" "/src/$p.c" /src/lab.c -L/opt/mbedtls/lib -lmbedtls -lmbedx509 -ltfpsacrypto || exit 1; \
     done
 
 FROM docker.io/library/debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends python3-cryptography && rm -rf /var/lib/apt/lists/*
 COPY --from=programs /out/ /usr/local/bin/
-# What makes each run's certificates (RUN-6).
-COPY lab/certificates.py lab/make_certificates.py /lab/
+# What makes each run's certificates (RUN-6), and who sends a copy of the client's early data.
+COPY lab/certificates.py lab/make_certificates.py lab/attacker.py /lab/
 USER nobody

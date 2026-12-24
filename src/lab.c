@@ -434,8 +434,56 @@ static const char *state_name(int state)
     return strncmp(name, prefix, strlen(prefix)) == 0 ? name + strlen(prefix) : name;
 }
 
+static const char *early_text;
+static void (*take_early)(const char *text);
+
+void lab_early_send(const char *text)
+{
+    early_text = text;
+}
+
+void lab_early_take(void (*take)(const char *text))
+{
+    take_early = take;
+}
+
+/* The client's hello is out. Mbed TLS goes on just as far as it must, to where
+ * it can encrypt early data. It writes none if the hello didn't announce any. */
+static int send_early(mbedtls_ssl_context *ssl)
+{
+    int before = ssl->MBEDTLS_PRIVATE(state);
+    int ret = mbedtls_ssl_write_early_data(ssl, (const unsigned char *)early_text, strlen(early_text));
+    int after = ssl->MBEDTLS_PRIVATE(state);
+    if (after != before) {
+        lab_event("tls.state", "left", state_name(before), "entered", state_name(after), NULL);
+    }
+    if (ret == MBEDTLS_ERR_SSL_CANNOT_WRITE_EARLY_DATA) {
+        return 0;
+    }
+    if (ret >= 0) {
+        lab_event("app.request", "text", early_text, "early", "yes", NULL);
+    }
+    return ret < 0 ? ret : 0;
+}
+
+static int read_early(mbedtls_ssl_context *ssl)
+{
+    unsigned char text[256];
+    int ret = mbedtls_ssl_read_early_data(ssl, text, sizeof text - 1);
+    if (ret < 0) {
+        return ret;
+    }
+    text[ret] = '\0';
+    lab_event("app.request", "text", (const char *)text, "early", "yes", NULL);
+    if (take_early != NULL) {
+        take_early((const char *)text);
+    }
+    return 0;
+}
+
 int lab_handshake(mbedtls_ssl_context *ssl)
 {
+    int hello_sent = 0;
     while (!mbedtls_ssl_is_handshake_over(ssl)) {
         int before = ssl->MBEDTLS_PRIVATE(state);
         int ret = 0;
@@ -456,6 +504,14 @@ int lab_handshake(mbedtls_ssl_context *ssl)
         }
         if (after != before) {
             lab_event("tls.state", "left", state_name(before), "entered", state_name(after), NULL);
+        }
+        if (ret == MBEDTLS_ERR_SSL_RECEIVED_EARLY_DATA) {
+            ret = read_early(ssl);
+        } else if (ret == 0 && before == MBEDTLS_SSL_CLIENT_HELLO && after != before && !hello_sent) {
+            hello_sent = 1; /* one after a HelloRetryRequest has no early data */
+            if (expecting && early_text != NULL) {
+                ret = send_early(ssl);
+            }
         }
         if (ret != 0 && ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
             late_problems(ssl);

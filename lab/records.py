@@ -12,11 +12,18 @@ release only.
 from __future__ import annotations
 
 from keys import connections, dumps
-from messages import ALERTS, CONTENT, DATA, HANDSHAKE, MESSAGES, WRITES
+from messages import ALERTS, ATTACK, ATTACKER, CONTENT, DATA, HANDSHAKE, MESSAGES, SKIPS, TOO_MUCH, WRITES
 
-HANDSHAKE_KEYS, APPLICATION_KEYS, ONLY_KEYS = "handshake keys", "application keys", "the connection's keys"
+EARLY_KEYS, HANDSHAKE_KEYS, APPLICATION_KEYS, ONLY_KEYS = (
+    "early data keys",
+    "handshake keys",
+    "application keys",
+    "the connection's keys",
+)
 # How Mbed TLS begins to say that it goes over to other keys: which way, and to which, as keys.py names them.
 SWITCHES = {
+    "Switch to early data keys for outbound traffic": ("sent", EARLY_KEYS),
+    "Switch to early keys for inbound traffic": ("received", EARLY_KEYS),
     "Switch to handshake keys for inbound traffic": ("received", HANDSHAKE_KEYS),
     "Switch to handshake traffic keys for outbound traffic": ("sent", HANDSHAKE_KEYS),
     "switching to handshake transform for outbound data": ("sent", HANDSHAKE_KEYS),
@@ -44,8 +51,29 @@ def kind(content: int) -> str:
     return CONTENT.get(content, f"content type {content}")
 
 
+def seen(t: float, program: str, connection: int, way: str, data: bytes) -> dict:
+    """A record as it is on the wire, before it is known what it holds."""
+    return {"t": t, "program": program, "connection": connection, "event": "tls.record", "way": way, "type": kind(data[0]),
+            "holds": "", "length": len(data) - HEADER, "keys": "", "details": {"bytes": data.hex()}}  # fmt: skip
+
+
+def copied(timeline: list[dict]) -> list[dict]:
+    """The records of the attacker, who has no keys. So of an encrypted one,
+    it knows only what anyone can see."""
+    found = []
+    for e in timeline:
+        if e["program"] == ATTACKER and e["event"] == "wire.record":
+            data = bytes.fromhex(e["bytes"])
+            found.append(seen(e["t"] - JUST_BEFORE, ATTACKER, ATTACK, e["way"], data))
+            if data[0] != DATA:
+                found[-1]["holds"] = holds(data[0], data[HEADER:])
+    return found
+
+
 def records(timeline: list[dict], program: str) -> list[dict]:
     """A `tls.record` for each record that `program` sent or read, in order."""
+    if program == ATTACKER:
+        return copied(timeline)
     found: list[dict] = []
     other = "server" if program == "client" else "client"
     for number, events in enumerate(connections(timeline, program), 1):
@@ -57,9 +85,7 @@ def records(timeline: list[dict], program: str) -> list[dict]:
         reading: dict | None = None  # the record read last, until its content is known
 
         def add(t: float, way: str, data: bytes, connection: int = number) -> dict:
-            found.append({"t": t, "program": program, "connection": connection, "event": "tls.record", "way": way,
-                          "type": kind(data[0]), "holds": "", "length": len(data) - HEADER, "keys": "",
-                          "details": {"bytes": data.hex()}})  # fmt: skip
+            found.append(seen(t, program, connection, way, data))
             return found[-1]
 
         def protected(record: dict, keys: dict = keys, count: dict = count) -> None:
@@ -100,6 +126,11 @@ def records(timeline: list[dict], program: str) -> list[dict]:
                 protected(reading)
             elif data.startswith("record type after decrypt"):
                 inner = int(data.rpartition(" ")[2])
+            elif (data in SKIPS or data.startswith(TOO_MUCH)) and reading is not None:
+                # It was early data, which this side has no keys for. It doesn't count as one of those that come after.
+                count["received"] -= bool(reading["keys"])
+                reading.update(holds="", keys="", skipped="early data", details={"bytes": reading["details"]["bytes"]})
+                reading = None
             elif data in WRITES:
                 writing = WRITES[data]
             else:
