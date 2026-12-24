@@ -2,6 +2,8 @@
 order it happened."""
 
 import json
+import re
+from html.parser import HTMLParser
 
 import pytest
 from certificates import BROKEN, CLIENT
@@ -243,3 +245,29 @@ def test_the_answer_is_told_as_sent_by_the_server_and_read_by_the_client(tls):
     assert set(told) == {"client", "server"}
     assert told["server"].startswith("The server has sent its answer")
     assert told["client"].startswith("The client has decrypted the answer")
+
+
+class Loads(HTMLParser):
+    """Collects what a page would fetch: all but links, which wait for a click."""
+
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def handle_starttag(self, tag, attrs):
+        loading = {"src", "srcset", "data", "poster", "background"} | ({"href"} if tag != "a" else set())
+        self.found += [(tag, value) for name, value in attrs if name in loading and not value.startswith("#")]
+
+
+def test_the_page_is_one_file_that_loads_nothing():
+    """VIS-4: it can be sent to someone, and opens without the lab or a network."""
+    directory, _ = run()
+    page = (directory / "handshake.html").read_text()
+    loads = Loads()
+    loads.feed(page)
+    assert loads.found == []
+    style = "".join(re.findall(r"<style>(.*?)</style>", page, re.DOTALL))
+    script = "".join(re.findall(r"<script>(.*?)</script>", page, re.DOTALL))
+    assert style and script
+    assert "@import" not in style and "url(" not in style
+    assert not re.search(r"\b(fetch|import|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Image)\s*\(", script)
