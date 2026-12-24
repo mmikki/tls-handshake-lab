@@ -187,6 +187,8 @@ PRESETS = [
      {"broken": "bad-signature"}),
     ("A forgotten intermediate", "An easy mistake to make on a real server: the chain has a gap.",
      {"broken": "missing-intermediate"}),
+    ("A certificate for something else", "It is good, but for clients. The server sends it anyway, and the client refuses it.",
+     {"broken": "wrong-usage-sent"}),
     ("A name nobody checked", "A CA vouches for the certificate, but for another host. The client doesn't notice.",
      {"broken": "wrong-name", "checks": "no-name"}),
     ("A client that checks nothing", "Everything is encrypted, and anyone could be at the other end.",

@@ -49,6 +49,7 @@ Seven broken certificates (CFG-3), each a test in both versions:
 | Missing intermediate | flag 0x08, not trusted | unknown_ca |
 | Unknown root | flag 0x08, not trusted | unknown_ca |
 | Only for client use, on the server | Nothing: the server refuses to use it and stops | handshake_failure, from the server |
+| The same, and the server sends it anyway | flag 0x1000, usage doesn't match | unsupported_certificate |
 
 Three different mistakes give the same flag and the same alert.
 [Patch 0001](../patches/0001-report-each-issuer-considered.patch) tells them
@@ -74,8 +75,11 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   alert in the clear, but says a client should first switch to the handshake
   keys if possible. In TLS 1.2 the server reads the alert.
 - **Mbed TLS's server won't send a certificate that isn't for servers,** so
-  the client never gets to refuse it. Showing the client's check needs a
-  server that sends it anyway.
+  the client never gets to refuse it. It decides that by its parsed copy of
+  the certificate, and sends the bytes as they were issued. To show the
+  client's check, the lab's server can clear the mark for the extended key
+  usage in that copy (`overlook_usage` in `src/server.c`): no patch, and both
+  sides' checks are still Mbed TLS's.
 
 - **In TLS 1.3, a client whose certificate is refused doesn't learn why.**
   After its Finished, a server should send with the application keys (RFC

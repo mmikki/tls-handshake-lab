@@ -1,12 +1,14 @@
 /* The lab's server: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
  * one of CLIENT_CA must have issued. TICKETS is none, for one connection
  * without a ticket; keep, for two, where the first gives a ticket for the
- * second; or lose, where the server has another key for its tickets by then. */
+ * second; or lose, where the server has another key for its tickets by then.
+ * USAGE is mind or ignore: whether the server minds that a certificate of its
+ * own isn't for servers. */
 #include "lab.h"
 
 #include <signal.h>
@@ -46,6 +48,16 @@ static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name
     }
     lab_event("tls.sni", "asked", asked, "chosen", "", NULL);
     return -1; /* Mbed TLS answers with the alert unrecognized_name */
+}
+
+/* Mbed TLS's server doesn't send a certificate that says it isn't for servers,
+ * as the client would refuse it. To show the client's check, this makes the
+ * server overlook it, as a less careful one would: it forgets, in its own
+ * parsed copy, that the certificate has such a limit. What is sent is the
+ * certificate as it was issued, and the client's check is Mbed TLS's own. */
+static void overlook_usage(mbedtls_x509_crt *crt)
+{
+    crt->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE;
 }
 
 /* The key that seals the tickets, which only the server has. */
@@ -113,8 +125,8 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
 
 int main(int argc, char **argv)
 {
-    if (argc < 12 || (argc - 9) % 3 != 0 || (argc - 9) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 13 || (argc - 10) % 3 != 0 || (argc - 10) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -133,7 +145,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 9; i < argc; i += 3) {
+    for (int i = 10; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -141,6 +153,9 @@ int main(int argc, char **argv)
         if ((ret = mbedtls_x509_crt_parse_file(&h->crt, argv[i + 1])) != 0 ||
             (ret = mbedtls_pk_parse_keyfile(&h->key, argv[i + 2], NULL)) != 0) {
             return lab_fail(h->name, ret);
+        }
+        if (strcmp(argv[9], "ignore") == 0) {
+            overlook_usage(&h->crt);
         }
     }
     if (lab_set_version(&conf, argv[2]) != 0 || lab_set_suites_and_groups(&conf, argv[4], argv[5]) != 0) {

@@ -8,6 +8,8 @@ import run as runner
 from certificates import KEYS
 from compare import facts
 from conftest import BOTH, each_version, find, run
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 from messages import messages
 
 FLIGHTS = {  # what each side sends up to its Finished
@@ -165,6 +167,28 @@ def test_a_broken_certificate_is_refused_for_its_own_reason(tls, broken, refused
     # alert in the clear, and never learns the reason.
     last = seen(timeline, "server", "received")[-1][0]
     assert last == ("unreadable record" if tls == "1.3" else f"Alert {alert}")
+
+
+@each_version
+@pytest.mark.parametrize("checks", ["", "no-name"])
+def test_a_certificate_for_clients_is_refused_by_the_client(tls, checks):
+    """The server sends it as it was issued, and only its use is wrong."""
+    directory, timeline = run(tls=tls, broken="wrong-usage-sent", checks=checks)
+    issued = x509.load_pem_x509_certificate((directory / "certs" / "api.example.crt").read_bytes())
+    sent = next(m["bytes"] for m in messages(timeline, "client") if m["message"] == "Certificate")
+    assert issued.public_bytes(serialization.Encoding.DER) in sent
+    assert [e["flags"] for e in find(timeline, "cert.checked", "client")] == [0, 0, 0]
+    (unfit,) = find(timeline, "cert.unfit", "client")
+    alert = next(m for m in messages(timeline, "client") if m["way"] == "sent" and m["message"].startswith("Alert"))
+    assert unfit["flags"] == 0x1000 and alert["message"] == "Alert unsupported_certificate"
+    assert find(timeline, "cert.checked", "client")[-1]["t"] < unfit["t"] < alert["t"]  # the cause first
+    assert not find(timeline, "tls.connected", "client")
+
+
+@each_version
+def test_a_client_that_checks_nothing_takes_a_certificate_for_clients(tls):
+    _, timeline = run(tls=tls, broken="wrong-usage-sent", checks="nothing")
+    assert find(timeline, "app.answer", "client") and not find(timeline, "cert.unfit", "client")
 
 
 @each_version

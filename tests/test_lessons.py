@@ -58,6 +58,10 @@ LESSONS = {
         {ALERTS: "unknown_ca, from the client" + UNREAD, CHECKED: "1"},
         lambda t: "no issuer found" in results(t),
     ),
+    "A certificate for something else": (
+        {ALERTS: "unsupported_certificate, from the client" + UNREAD, CHECKED: "3"},
+        lambda t: not any(e["flags"] for e in find(t, "cert.checked", "client")) and find(t, "cert.unfit", "client"),
+    ),
     "A name nobody checked": (WORKED, lambda t: find(t, "cert.unchecked", "client")[0]["skipped"] == "name"),
     "A client that checks nothing": (
         WORKED | {CHECKED: "0"},

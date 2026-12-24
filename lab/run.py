@@ -128,6 +128,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     setup["client_auth"] or "no",
                     "/certs/devices.crt",
                     {"": "none", "yes": "keep", "lost": "lose"}[setup["resume"]],
+                    "ignore" if setup["broken"] == "wrong-usage-sent" else "mind",
                     *hosts,
                 ),
                 stderr=server_log,
