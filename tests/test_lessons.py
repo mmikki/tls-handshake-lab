@@ -47,6 +47,10 @@ LESSONS = {
         and find(t, "cert.checked", "client")[-1]["subject"] == "CN=shop.example",
     ),
     "No protocol in common": ({ALERTS: "no_application_protocol, from the server"}, None),
+    "A protocol left unsaid": (
+        {ALERTS: "no_application_protocol, from the server", CHECKED: "0"},
+        lambda t: "alpn" not in next(m["fields"] for m in messages(t, "client")) and not answers(t),
+    ),
     "A wrong guess": (
         WORKED | {TRIPS: "2"},
         lambda t: "HelloRetryRequest" in {m["message"] for m in messages(t, "server")},

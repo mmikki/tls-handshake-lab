@@ -1,6 +1,6 @@
 /* The lab's server: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK UNNAMED NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
@@ -11,7 +11,8 @@
  * itself, by its ID; or forget, where it has lost it by then.
  * USAGE is mind or ignore: whether the server minds that a certificate of its
  * own isn't for servers. PSK is the file of a key that it shares with a client,
- * to use instead of certificates, or "-". */
+ * to use instead of certificates, or "-". UNNAMED is take or refuse: what the
+ * server does with a client that names no protocol (ALPN). */
 #include "lab.h"
 
 #include <signal.h>
@@ -62,6 +63,19 @@ static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name
     }
     lab_event("tls.sni", "asked", asked, "hosts", all_hosts(), "chosen", "", NULL);
     return -1; /* Mbed TLS answers with the alert unrecognized_name */
+}
+
+/* Once the whole hello is read: refuses a client that names no protocol. Mbed
+ * TLS leaves that to the program, and so the alert too. */
+static int on_hello(mbedtls_ssl_context *ssl)
+{
+    if (mbedtls_ssl_get_alpn_protocol(ssl) != NULL) {
+        return 0;
+    }
+    lab_event("tls.no_alpn", NULL);
+    int ret = mbedtls_ssl_send_alert_message(ssl, MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+                                             MBEDTLS_SSL_ALERT_MSG_NO_APPLICATION_PROTOCOL);
+    return ret != 0 ? ret : MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL;
 }
 
 /* Mbed TLS's server doesn't send a certificate that says it isn't for servers,
@@ -196,8 +210,8 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
 
 int main(int argc, char **argv)
 {
-    if (argc < 14 || (argc - 11) % 3 != 0 || (argc - 11) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 15 || (argc - 12) % 3 != 0 || (argc - 12) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK UNNAMED NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -216,7 +230,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 11; i < argc; i += 3) {
+    for (int i = 12; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -249,6 +263,9 @@ int main(int argc, char **argv)
         mbedtls_ssl_conf_psk_cb(&conf, on_psk, NULL);
     }
     mbedtls_ssl_conf_sni(&conf, on_sni, NULL);
+    if (strcmp(argv[11], "refuse") == 0) {
+        mbedtls_ssl_conf_cert_cb(&conf, on_hello);
+    }
     if ((ret = mbedtls_ssl_conf_own_cert(&conf, &hosts[0].crt, &hosts[0].key)) != 0 ||
         (alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&conf, alpn)) != 0)) {
         return lab_fail("config", ret);

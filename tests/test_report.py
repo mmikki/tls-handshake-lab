@@ -73,6 +73,7 @@ STORY = (
     "cert.unchecked",
     "tls.sni",
     "tls.choice",
+    "tls.no_alpn",
     "tls.psk",
     "lab.psk",
     "lab.reconnect",
@@ -94,6 +95,7 @@ def runs():
         yield pytest.param({"tls": tls, "sni": "other.example"}, id=f"{tls}-unknown-name")
         yield pytest.param({"tls": tls, "alpn": "hello/9"}, id=f"{tls}-no-protocol")
         yield pytest.param({"tls": tls, "alpn": "none"}, id=f"{tls}-no-alpn")
+        yield pytest.param({"tls": tls, "alpn": "none", "no_alpn": "refuse"}, id=f"{tls}-no-alpn-refused")
         yield pytest.param({"tls": tls, "server_groups": "secp256r1"}, id=f"{tls}-other-group")
         yield pytest.param({"tls": tls, "ciphers": "aes128", "server_ciphers": "chacha20"}, id=f"{tls}-no-cipher")
         yield pytest.param({"tls": tls, "groups": "secp256r1", "server_groups": "secp384r1"}, id=f"{tls}-no-group")

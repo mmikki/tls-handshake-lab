@@ -59,6 +59,24 @@ def test_the_names_are_mbed_tls_s_own(handshake):
     assert asked["signature_algorithms"] == signatures
 
 
+def test_each_extension_s_content_is_told(handshake):
+    """TLS-4: the names alone would do only for those that are empty."""
+    tls, timeline, found = handshake
+    asked, chose = fields(found, "ClientHello"), fields(found, "ServerHello")
+    told = {"server_name": "sni", "supported_groups": "groups", "signature_algorithms": "signature_algorithms",
+            "application_layer_protocol_negotiation": "alpn", "supported_versions": "versions", "key_share": "public_key",
+            "psk_key_exchange_modes": "psk_modes", "ec_point_formats": "point_formats"}  # fmt: skip
+    empty = {"encrypt_then_mac", "extended_master_secret", "session_ticket"}
+    assert set(asked["extensions"]) - empty <= set(told)
+    assert all(asked[told[name]] for name in set(asked["extensions"]) - empty)
+    if tls == "1.3":
+        text = "".join(e["text"] for e in find(timeline, "mbedtls.debug", "server"))
+        assert len(chose["public_key"]) == len(asked["public_key"]) == 64 and chose["public_key"] != asked["public_key"]
+        assert asked["psk_modes"] and "key_share" in text
+    else:
+        assert (asked["point_formats"], chose["renegotiation"]) == (["uncompressed"], "no handshake before")
+
+
 def test_the_certificate_message_holds_the_chain(handshake):
     _, _, found = handshake
     sent = fields(found, "Certificate")

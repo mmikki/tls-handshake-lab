@@ -94,6 +94,51 @@ def test_without_alpn_the_server_falls_back_to_hello_1(tls):
     assert find(timeline, "app.answer", "client")[0]["text"] == "hello world from api.example"
 
 
+@each_version
+@pytest.mark.parametrize("psk", ["", "same"])
+@pytest.mark.parametrize("alpn", ["none", "hello/1", "hello/9"])
+def test_a_server_can_refuse_a_client_without_alpn(tls, alpn, psk):
+    """RUN-2: only one that names none; the others go as they would."""
+    _, timeline = run(alpn=alpn, no_alpn="refuse", tls=tls, psk=psk)
+    assert len(find(timeline, "tls.no_alpn", "server")) == (alpn == "none")
+    if alpn == "hello/1":
+        assert find(timeline, "app.answer", "client")[0]["text"].endswith("from api.example")
+        return
+    assert sent_and_received(timeline, "client", "server") == ["ClientHello"]
+    assert sent_and_received(timeline, "server", "client") == ["Alert no_application_protocol"]
+    assert find(timeline, "lab.failed", "client") and find(timeline, "lab.failed", "server")
+
+
+def test_the_two_have_no_route_outside(monkeypatch):
+    """RUN-1: each is in a container of its own, and all they share is a loopback."""
+    container, asked = runner.container, {}
+
+    def looks(name, network, certs, *command):
+        asked[command[0]] = (name, network)
+        look = "exec >&2; ls /sys/class/net; tail -n +2 /proc/net/route; grep -v ' lo$' /proc/net/ipv6_route"
+        return container(name, network, certs, *(("sh", "-c", look) if command[0] == "lab-client" else command))
+
+    monkeypatch.setattr(runner, "container", looks)
+    monkeypatch.setattr(runner, "TIMEOUT", 3)
+    _, timeline = run()
+    (server, alone), (client, joined) = asked["lab-server"], asked["lab-client"]
+    assert client != server and (alone, joined) == ("none", f"container:{server}")
+    assert [e["text"] for e in find(timeline, "lab.text", "client")] == ["lo"]
+
+
+def test_a_run_needs_no_network():
+    """QUA-2: the whole lab, Podman too, where the computer has only an
+    unconnected loopback, as if every cable and radio were off."""
+    # Not /sys/class/net: it still lists the interfaces of the computer.
+    script = "tail -n +3 /proc/net/dev; tail -n +2 /proc/net/route; echo; exec python3 -B lab/run.py"
+    offline = ["podman", "unshare", "unshare", "--net", "sh", "-c", script]
+    done = subprocess.run(offline, cwd=runner.ROOT, capture_output=True, text=True, check=False, timeout=60)
+    assert done.returncode == 0, done.stderr
+    network, _, told = done.stdout.partition("\n\n")
+    assert [line.split(":")[0].strip() for line in network.splitlines()] == ["lo"]  # no other interface, and no route
+    assert told.count("lab.done") == 2
+
+
 @pytest.mark.parametrize("stuck", ["lab-client", "lab-server"])
 def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
     """RUN-3: a run ends by itself, says why, and leaves no container behind."""

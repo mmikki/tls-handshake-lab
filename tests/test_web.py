@@ -14,6 +14,7 @@ WARNINGS = (
     "host",
     "name",
     "alpn",
+    "no-alpn",
     "ciphers",
     "groups",
     "curve",

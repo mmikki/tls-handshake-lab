@@ -123,6 +123,11 @@ def test_nothing_in_common_is_named_and_red(tls, setup, what):
     assert "in common that would do" in text
 
 
+def test_a_client_that_names_no_protocol_leaves_nothing_to_choose():
+    """So the server's refusal isn't told as a choice with none in common."""
+    assert not choices(run(alpn="none", no_alpn="refuse")[1])
+
+
 @pytest.mark.parametrize("client, server, what", [("1.2", "1.3", "version"), ("1.3", "1.2", "cipher suite")])
 def test_no_version_in_common_fails_where_the_server_notices(client, server, what):
     failed = [e["what"] for e in choices(run(tls=client, server_tls=server)[1]) if not e["chosen"]]
