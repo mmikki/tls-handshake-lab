@@ -21,7 +21,7 @@ def test_the_round_trips_are_counted(choices, trips):
 def test_tls_1_2_beside_1_3():
     older, newer = run(tls="1.2")[0], run()[0]
     chosen, came = differences(older, newer)
-    assert chosen == [("TLS version", "TLS 1.2", "TLS 1.3")]
+    assert chosen == [("TLS versions it offers", "TLS 1.2 only", "TLS 1.3 only")]
     rows = {name: (a, b) for name, a, b in came}
     assert rows["The outcome"] == ("the client got its answer",) * 2
     assert rows["The alerts that ended it"] == ("none", "none")

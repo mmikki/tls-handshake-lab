@@ -1,6 +1,6 @@
 /* The lab's server: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
@@ -97,6 +97,7 @@ static int new_ticket_key(mbedtls_ssl_ticket_context *tickets)
 
 /* The sessions that the server remembers, by their IDs. TLS 1.3 has none. */
 static mbedtls_ssl_cache_context sessions;
+static int remembered; /* whether it has had any */
 
 static void session_event(const unsigned char *id, size_t len, const char *result)
 {
@@ -118,6 +119,7 @@ static int on_session_made(void *ctx, const unsigned char *id, size_t len, const
 {
     int ret = mbedtls_ssl_cache_set(ctx, id, len, session);
     if (ret == 0) {
+        remembered = 1;
         session_event(id, len, "kept");
     }
     return ret;
@@ -185,7 +187,7 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
 int main(int argc, char **argv)
 {
     if (argc < 14 || (argc - 11) % 3 != 0 || (argc - 11) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -271,7 +273,7 @@ int main(int argc, char **argv)
             }
             lab_event("lab.ticket_key", NULL);
         }
-        if (strcmp(argv[8], "forget") == 0 && strcmp(argv[2], "1.2") == 0) { /* TLS 1.3 had none */
+        if (strcmp(argv[8], "forget") == 0 && remembered) {
             mbedtls_ssl_cache_free(&sessions);
             mbedtls_ssl_cache_init(&sessions);
             lab_event("lab.forgot", NULL);

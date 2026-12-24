@@ -5,10 +5,38 @@ of, works."""
 import pytest
 from conftest import run
 from forecast import conflicts
-from scenario import checked
+from scenario import CHOICES, checked
 
 ONLY = {"client_auth": "required"}
 MUTUAL = ONLY | {"client_cert": "good"}
+
+
+@pytest.mark.parametrize("server", CHOICES["server_tls"].options)
+@pytest.mark.parametrize("client", CHOICES["tls"].options)
+def test_the_page_warns_if_no_version_is_in_common(client, server):
+    found = conflicts(checked({"tls": client, "server_tls": server}))
+    assert list(found) == (["versions"] if {client, server} == {"1.3", "1.2"} else [])
+    _, timeline = run(tls=client, server_tls=server)
+    assert (sum(e["event"] == "lab.done" for e in timeline) == 2) == (not found)
+
+
+@pytest.mark.parametrize(
+    "server, expected, choices",
+    [
+        ("1.2", "curve", {"groups": "secp256r1", "key": "p384"}),
+        ("1.3,1.2", "", {"groups": "secp256r1", "key": "p384"}),
+        ("1.2", "client-curve", MUTUAL | {"server_groups": "secp384r1"}),
+        ("1.2", "key-cipher", {"psk": "same", "ciphers": "aes128"}),
+        ("1.3,1.2", "", {"psk": "same", "ciphers": "aes128"}),
+        ("1.3,1.2", "key-cipher", {"psk": "same", "ciphers": "aes256"}),
+    ],
+    ids=str,
+)
+def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected, choices):
+    choices = choices | {"tls": "1.3,1.2", "server_tls": server}
+    assert list(conflicts(checked(choices))) == expected.split()
+    _, timeline = run(**choices)
+    assert (sum(e["event"] == "lab.done" for e in timeline) == 2) == (not expected)
 
 
 @pytest.mark.parametrize(

@@ -12,6 +12,8 @@ SECTIONS = {
     (8446, "4.4.4"): "Finished", (8446, "5.2"): "Record Payload Protection", (8446, "6.1"): "Closure Alerts",
     (8446, "6.2"): "Error Alerts", (8446, "7.1"): "Key Schedule", (8446, "7.3"): "Traffic Key Calculation", (8446, "A.1"): "Client", (8446, "A.2"): "Server",
     (8446, "D.4"): "Middlebox Compatibility Mode",
+    (8446, "4.2.1"): "Supported Versions", (8446, "D.1"): "Negotiating with an Older Server",
+    (8446, "D.2"): "Negotiating with an Older Client",
     (5246, "7.1"): "Change Cipher Spec Protocol", (5246, "7.2.1"): "Closure Alerts", (5246, "7.2.2"): "Error Alerts",
     (5246, "7.4.1.2"): "Client Hello", (5246, "7.4.1.3"): "Server Hello", (5246, "7.4.2"): "Server Certificate",
     (5246, "7.4.5"): "Server Hello Done", (5246, "7.4.9"): "Finished",
@@ -49,6 +51,21 @@ def client_hello(f: dict, tls13: bool) -> dict:
             "before, and a server refuses a second hello that asks for something else.", (8446, "4.1.2"), (8446, "4.2.8"),
         )  # fmt: skip
     text = "The client opens the handshake with everything it can do, and the server will choose from it."
+    tls13 = "TLS 1.3" in f.get("versions", "")  # it offers it, whatever comes of it
+    if tls13 and "TLS 1.2" in f.get("versions", ""):
+        text += (
+            "\n\nIt speaks TLS 1.3 and TLS 1.2, and says so in supported_versions, the favourite first. So it can talk to "
+            "servers of either kind."
+        )
+    elif tls13:
+        text += "\n\nIt speaks only TLS 1.3, and says so in supported_versions."
+    else:
+        text += "\n\nIt speaks only TLS 1.2, and says so in the message's version field."
+    if tls13:
+        text += (
+            " The message's own version field says TLS 1.2 all the same: servers without TLS 1.3 read only that one, and some "
+            "refused a number they didn't know."
+        )
     if "sni" in f:
         text += (
             f"\n\nSNI (server_name) says which host it wants, {f['sni']}, as one server may hold certificates for many."
@@ -74,7 +91,7 @@ def client_hello(f: dict, tls13: bool) -> dict:
             f"\n\nThe key share ({f.get('key_share', 'none')}) is a guess: the client sends its public key at once, for "
             "a group it expects the server to take. When it is right, TLS 1.3 saves a round trip over TLS 1.2."
         )
-    rfc = [(8446, "4.1.2"), (8446, "4.2.8")] if tls13 else [(5246, "7.4.1.2")]
+    rfc = [(8446, "4.1.2"), (8446, "4.2.1"), (8446, "4.2.8")] if tls13 else [(5246, "7.4.1.2")]
     if "psk" in f:
         text += (
             f"\n\nIt says that it has a key from beforehand, and by which name: {f['psk']}. It proves it too, with a "
@@ -200,6 +217,23 @@ def server_hello(f: dict, tls13: bool) -> dict:
             "and its own private one, each side now computes the same secret. Everything after this is encrypted.",
             (8446, "4.1.3"), (8446, "7.1"), *([(8446, "4.2.11")] if "psk" in f else []),
         )  # fmt: skip
+    rfc = []
+    if "TLS 1.3" in f.get("offered", ""):
+        text += (
+            "\n\nThe client would rather have spoken TLS 1.3, but this server doesn't have it. It doesn't say so: it passes "
+            "over the extension that it doesn't know, and answers with the version it has. The key share that the client "
+            "sent as a guess goes unused.\n\nCould someone on the path have struck out the offer of TLS 1.3, to make them "
+            "use the older one? The client looks for that: a server that has TLS 1.3 but is asked for less ends its random "
+            "value with the letters DOWNGRD. This one doesn't, so the client goes on."
+        )
+        rfc = [(8446, "4.1.3"), (8446, "D.1")]
+    elif "downgrade" in f:
+        text += (
+            "\n\nThis server has TLS 1.3 too, but this client doesn't offer it. So the server ends its random value with a "
+            "mark, the letters DOWNGRD. A client that did offer TLS 1.3 would know by it that someone on the path had struck "
+            "out the offer, and would stop. This client didn't, so for it the mark means nothing."
+        )
+        rfc = [(8446, "4.1.3"), (8446, "D.2")]
     if f.get("by_id"):
         text += (
             f"\n\nIt gives the session an ID, {f.get('session_id', '')[:16]}\u2026, by which it will remember it. The client can "
@@ -214,12 +248,12 @@ def server_hello(f: dict, tls13: bool) -> dict:
             "\n\nThe suite's name says how they agree on keys: ECDHE, a fresh key exchange, and PSK, the key that both have "
             "from beforehand. So the server sends no certificate."
         )
-        return about(text, (5246, "7.4.1.3"), (5489, "2"), (7301, "3.2"))
+        return about(text, (5246, "7.4.1.3"), (5489, "2"), (7301, "3.2"), *rfc)
     text += (
         "\n\nIn TLS 1.2, the suite's name also says how the server signs: with ECDSA or RSA, by its certificate's key. "
         "TLS 1.3 chooses that apart from the suite."
     )
-    return about(text + "\n\nThe key exchange is still to come.", (5246, "7.4.1.3"), (7301, "3.2"))
+    return about(text + "\n\nThe key exchange is still to come.", (5246, "7.4.1.3"), (7301, "3.2"), *rfc)
 
 
 def hello_retry_request(f: dict) -> dict:
@@ -287,6 +321,8 @@ ALERTS = {
     "unsupported_certificate": "The {sender} refuses the certificate: it isn't of a kind that fits here, such as one "
     "for clients that a server shows, or the other way round. In TLS 1.2 it can also be that its key is on a curve "
     "that the {sender} doesn't take.",
+    "protocol_version": "The client offers no version of TLS that the server takes. The server looks at that first, so "
+    "nothing else that the client asks for has been considered.",
     "handshake_failure": "The server found no way to go on with what the two sides can do: no cipher, "
     "group or certificate that suits both. The alert doesn't say which.",
     "decrypt_error": "The client's proof that it has the key (the binder) doesn't fit the key that the server has by that "
@@ -319,6 +355,15 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
             "the alert is a damaged record."
         )
         return about(text, (8446, "6.2"), (8446, "A.2"), (8446, "4.4.2.4"))
+    if name == "protocol_version":
+        return about(text, (5246, "7.2.2"), (8446, "D.2"))
+    if name == "handshake_failure" and f.get("no_version"):
+        text += (
+            "\n\nHere it is the version of TLS. The client offers only TLS 1.3, in an extension that a server without it "
+            "doesn't know and passes over. The message's own version field says TLS 1.2, so this server took it for a hello "
+            "of that version. Then it found no cipher in it that TLS 1.2 has."
+        )
+        return about(text, (5246, "7.2.2"), (8446, "4.2.1"), (8446, "D.1"))
     if f.get("by_key") and name == "bad_record_mac":
         text += (
             "\n\nHere it is what two different pre-shared keys look like in TLS 1.2. The keys of the connection are made "
@@ -521,6 +566,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "memory for them is full or their time is up, or when another one behind the same name gets the connection.",
             (5246, "F.1.4"),
         )
+    if kind == "tls.session" and e.get("made_up"):
+        return about(
+            "The client's hello has a session ID, so the server looks for it. But there was no session before: a client that "
+            "offers TLS 1.3 makes one up, so that network equipment takes its hello for one of TLS 1.2. So they go on with a "
+            "whole handshake, as they would have anyway.", (8446, "D.4"), (8446, "4.1.2"),
+        )  # fmt: skip
     if kind == "tls.session":
         text = {
             "kept": "The server keeps this session in its memory, by its ID: the master secret, the cipher suite, and the client's "

@@ -8,6 +8,7 @@ from forecast import conflicts
 from messages import messages
 from scenario import PRESETS, checked
 
+VERSION = "TLS version"
 OUTCOME, ALERTS = "The outcome", "The alerts that ended it"
 TRIPS, CHECKED = "Round trips before the client's request", "Certificates the client checked"
 READABLE, SPOKEN = "What anyone on the path can read", "Application protocol"
@@ -102,6 +103,14 @@ LESSONS = {
         {ALERTS: "decrypt_error, from the server"},
         lambda t: find(t, "tls.psk", "server")[0]["result"] == "known"
         and find(t, "lab.psk", "client")[0]["key"] != find(t, "lab.psk", "server")[0]["key"],
+    ),
+    "An older server": (
+        WORKED | {TRIPS: "2", VERSION: "TLS 1.2"},
+        lambda t: messages(t, "client")[0]["fields"]["versions"] == "TLS 1.3, TLS 1.2",
+    ),
+    "No version in common": (
+        {ALERTS: "protocol_version, from the server", CHECKED: "0"},
+        lambda t: not find(t, "tls.sni", "server"),
     ),
     "The older handshake": (
         WORKED | {TRIPS: "2"},

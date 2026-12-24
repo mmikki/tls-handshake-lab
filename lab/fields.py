@@ -73,6 +73,7 @@ EXTENSIONS = {
     0xFF01: "renegotiation_info",
 }  # fmt: skip
 # A ServerHello with this random is a HelloRetryRequest (RFC 8446, 4.1.3).
+DOWNGRADE = b"DOWNGRD"  # how a server's random ends if it took less than it can do (RFC 8446, 4.1.3)
 RETRY = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 
 
@@ -185,6 +186,8 @@ def hello(body: Bytes, message: str) -> dict:
             fields["session"] = f"{fields['session_id'][:16]}\u2026"
     else:
         fields["retry"] = message == "HelloRetryRequest"
+        if random[-8:-1] == DOWNGRADE:
+            fields["downgrade"] = f"{DOWNGRADE.decode()}, {random[-1]}"
     return fields
 
 

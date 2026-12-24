@@ -323,6 +323,9 @@ def test_side_by_side_warns_of_what_fails_in_either_version(lab, monkeypatch):
     assert "In TLS 1.2" in reason and not asked
     submit(lab, setup | {"both": "tls", "warned": shown})
     assert [a[0]["tls"] for a in asked] == ["1.2", "1.3"]
+    # A server that takes one version only would fail in the other.
+    submit(lab, web.DEFAULTS | {"server_tls": "1.2", "both": "tls"})
+    assert [a[0]["server_tls"] for a in asked[2:]] == ["1.3,1.2"] * 2
     # The run to compare with is still there after a warning.
     answer, _ = submit(lab, setup | {"tls": "1.2", "against": ident})
     assert f"against={ident}" in answer.headers["Location"]

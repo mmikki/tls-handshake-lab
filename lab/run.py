@@ -34,7 +34,7 @@ from pathlib import Path
 from certificates import BROKEN, HOSTS, Certificates, make_certificates
 from messages import messages
 from report import write_report
-from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, PSK_SUITES, SUITES, UNSAID, checked, dump, load
+from scenario import CHOICES, GROUPS, NO_ALPN, NO_SNI, PSK_SUITES, SUITES, UNSAID, agreed, checked, dump, load
 from wireshark import CAPTURE, write_capture
 
 ROOT = Path(__file__).parents[1]
@@ -102,7 +102,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     """Runs a setup, and returns the run's directory and events. Whoever asks,
     the setup is checked here, before anything reaches a container (SEC-3)."""
     setup = checked(given)
-    tls = setup["tls"]
+    tls = agreed(setup)
     ident = f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
     directory = RUNS / ident
     certs = directory / "certs"
@@ -137,7 +137,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     certs,
                     "lab-server",
                     PORT,
-                    tls,
+                    setup["server_tls"],
                     setup["server_alpn"],
                     *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"]),
                     setup["client_auth"] or "no",
@@ -151,7 +151,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             )
             wait_for(logs["server"], '"lab.listening"', server)
             asked["client"] = time.monotonic()
-            subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, tls,
+            subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", PORT, setup["tls"],
                                      ca, *names, offered, *numbers(setup["ciphers"], setup["groups"], setup["psk"]), *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
                                      "/certs/client.psk" if setup["psk"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             server.wait(timeout=2 * TIMEOUT)
@@ -174,7 +174,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
     asking = f"Wanting {host} without saying so" if setup["sni"] == NO_SNI else f"Asking for {host}"
-    title = f"TLS {tls}::{asking}, offering {offered.replace(',', ', ') or 'no protocol'}"
+    title = f"{f'TLS {tls}' if tls else 'No version of TLS in common'}::{asking}, offering {offered.replace(',', ', ') or 'no protocol'}"
     if setup["broken"]:
         title += f": {BROKEN[setup['broken']]}"
     if setup["psk"]:

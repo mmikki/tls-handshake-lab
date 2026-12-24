@@ -102,6 +102,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "tls.session":
         label = "keeps the session" if e["result"] == "kept" else "a session by this ID?"
         found = {"kept": f"{e['id'][:16]}\u2026", "known": "it remembers it", "unknown": "it knows none"}
+        if e.get("made_up"):
+            return label, "none: the client made it up", True
         return label, found[e["result"]], True
     if kind == "lab.ticket_key":
         return "another key for tickets", "it can't open the old ones", True
@@ -145,9 +147,12 @@ def for_the_lab(model: dict) -> dict:
     return model
 
 
-def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
-    """(time, program, event) for each step worth showing, in order."""
+def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]]:
+    """(time, program, event) for each step worth showing, in order. `tls` is
+    the version that the two sides agree on, or None."""
     told = [m for program in PEER for m in messages(timeline, program)]
+    offered = {m["connection"]: m["fields"].get("versions", "") for m in told if m["message"] == "ClientHello"}
+    tls13 = tls == "1.3" or (tls is None and "TLS 1.3" in offered.get(1, ""))
     steps = [(m["t"], m["program"], message_event(m)) for m in told]
     for m, (_, program, event) in zip(told, steps, strict=True):
         if m["message"] == "unreadable record":
@@ -167,7 +172,8 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, program, event) in zip(told, steps, strict=True):
-        fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id}
+        fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
+                  "no_version": tls is None}  # fmt: skip
         event["about"] = explain.message(event["message"], sender(m, program), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
@@ -182,6 +188,12 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
             e = {**e, "by_key": True}
         elif e["event"] == "tls.sni" and connection[e["program"]] in resumed:
             e = {**e, "resumed": True}
+        if (
+            e["event"] == "tls.session"
+            and e["result"] == "unknown"
+            and "TLS 1.3" in offered.get(connection[e["program"]], "")
+        ):
+            e = {**e, "made_up": True}
         # The secrets are told with where they come from, by keys() below.
         if e["event"] not in ("mbedtls.debug", "tls.secret") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
@@ -202,9 +214,9 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
     return sorted(steps, key=lambda step: step[0])
 
 
-def write_report(timeline: list[dict], title: str, directory: Path, tls: str) -> Path:
+def write_report(timeline: list[dict], title: str, directory: Path, tls: str | None) -> Path:
     """Writes the journal and the diagram, and returns the diagram's path."""
-    steps = story(timeline, tls == "1.3")
+    steps = story(timeline, tls)
     path, page = directory / "run.db", directory / "handshake.html"
     failed = failures(timeline)
     done = sum(e["event"] == "lab.done" for e in timeline)

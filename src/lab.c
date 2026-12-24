@@ -253,17 +253,14 @@ int lab_handshake(mbedtls_ssl_context *ssl)
 
 int lab_set_version(mbedtls_ssl_config *conf, const char *version)
 {
-    mbedtls_ssl_protocol_version v;
-    if (strcmp(version, "1.3") == 0) {
-        v = MBEDTLS_SSL_VERSION_TLS1_3;
-    } else if (strcmp(version, "1.2") == 0) {
-        v = MBEDTLS_SSL_VERSION_TLS1_2;
-    } else {
-        fprintf(stderr, "the TLS version is 1.2 or 1.3\n");
+    int both = strcmp(version, "1.3,1.2") == 0;
+    if (!both && strcmp(version, "1.3") != 0 && strcmp(version, "1.2") != 0) {
+        fprintf(stderr, "the TLS version is 1.2, 1.3, or 1.3,1.2 for both\n");
         return -1;
     }
-    mbedtls_ssl_conf_min_tls_version(conf, v);
-    mbedtls_ssl_conf_max_tls_version(conf, v);
+    int old = strcmp(version, "1.2") == 0;
+    mbedtls_ssl_conf_min_tls_version(conf, both || old ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_max_tls_version(conf, old ? MBEDTLS_SSL_VERSION_TLS1_2 : MBEDTLS_SSL_VERSION_TLS1_3);
     return 0;
 }
 
