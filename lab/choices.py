@@ -128,7 +128,7 @@ def of_the_server(add, told: list[dict], own: dict, by_key: bool, timeline: list
         fits = suites_for(tls13, "PSK" if by_key else "", by_key)
         if not any(s in own["cipher_suites"] and fits(s) for s in suites):
             add(alert, SUITE, None, suites, own["cipher_suites"], THEIRS if tls13 else OURS, fits)
-    elif not alert and not set(groups) & set(own["groups"]):  # Mbed TLS sends no alert for this
+    elif not alert and groups and not set(groups) & set(own["groups"]):  # Mbed TLS sends no alert for this
         tls13 = "TLS 1.3" in versions and "TLS 1.3" in own["versions"]
         failed = [e for e in timeline if (e["program"], e["event"]) == ("server", "lab.failed")]
         if failed:

@@ -13,7 +13,7 @@ LAST = "TLS1_3_NEW_SESSION_TICKET"
 GOOD = {"client_auth": "required", "client_cert": "good"}
 SETUPS = [
     {}, GOOD, {"client_auth": "optional"}, {"resume": "yes"}, {"resume": "lost"}, {"resume": "id"},
-    {"psk": "same"}, {"server_groups": "secp256r1"}, {"resume": "yes", "early": "yes"}, GOOD | {"server_groups": "secp256r1"},
+    {"psk": "same"}, {"psk": "same", "fresh": "none", "leak": "later"}, {"server_groups": "secp256r1"}, {"resume": "yes", "early": "yes"}, GOOD | {"server_groups": "secp256r1"},
 ]  # fmt: skip
 
 

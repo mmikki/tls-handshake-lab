@@ -131,6 +131,14 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "connects again", WITH[e["with"]], True
     if kind == "wire.copied":
         return "sends a copy", f"of what the client sent first: {explain.counted(e['records'])}", True
+    if kind == "wire.recorded":
+        return "has a recording", f"of the whole connection: {explain.counted(e['records'])}", True
+    if kind == "lab.leaked":
+        return f"gets the key for {e['identity']}", f"{e['key'][:16]}\u2026", True
+    if kind == "wire.opened":
+        return f"reads the {'request' if e['sender'] == 'client' else 'answer'}", e["text"], False
+    if kind == "wire.sealed":
+        return "can't open the rest", f"{explain.counted(e['records'])}, encrypted", True
     if kind == "lab.no_early_data":
         return "takes no early data now", "though it did before", True
     if kind == "tls.ticket":
@@ -194,10 +202,10 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
 
 def for_the_lab(model: dict) -> dict:
     """The harness's diagram, in the lab's words, and with the lab's groups."""
+    got_it = any(s["record"]["attributes"].get("event") == "lab.leaked" for s in model["steps"])
+    on_the_path = "on the path, and gets the key later" if got_it else "on the path, without keys"
     for participant in model["participants"]:
-        participant["role"] = (
-            "on the path, without keys" if participant["id"] == ATTACKER else f"TLS {participant['id']}"
-        )
+        participant["role"] = on_the_path if participant["id"] == ATTACKER else f"TLS {participant['id']}"
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
     for step in model["steps"]:
         event = {"program": step["source"], **step["record"]["attributes"]}
@@ -233,6 +241,11 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
                   "no_version": tls is None, "early_offered": m["connection"] in early, "hosts": hosts, "refused": refused}  # fmt: skip
         event["about"] = explain.message(event["message"], sender(m), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
+    fresh = {
+        m["connection"]
+        for m in told
+        if m["message"] in ("ServerHello", "ServerKeyExchange") and "key_share" in m["fields"]
+    }
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
     connection = dict.fromkeys(PEERS, 1)
     # Whom the certificates are for: without a list of names, the subject says it.
@@ -270,7 +283,7 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.choice(e, tls13)}))
     for e in (k for program in ("client", "server") for k in keys(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
-        about = explain.derived(e, tls13, e["connection"] in resumed, by_key)
+        about = explain.derived(e, tls13, e["connection"] in resumed, by_key, e["connection"] in fresh)
         steps.append((e["t"], e["program"], {"level": "info", **fields, "about": about}))
     for e in (r for program in PEERS for r in records(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}

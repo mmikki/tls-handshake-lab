@@ -16,6 +16,8 @@ SUITES = {  # those Mbed TLS 4.1.2 offers
     0x1303: "TLS_CHACHA20_POLY1305_SHA256",
     0x1304: "TLS_AES_128_CCM_SHA256",
     0x1305: "TLS_AES_128_CCM_8_SHA256",
+    0x00A8: "TLS_PSK_WITH_AES_128_GCM_SHA256",
+    0x00A9: "TLS_PSK_WITH_AES_256_GCM_SHA384",
     0xC009: "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
     0xC00A: "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
     0xC013: "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
@@ -50,6 +52,7 @@ SUITES = {  # those Mbed TLS 4.1.2 offers
     0xC0AF: "TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8",
     0xCCA8: "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
     0xCCA9: "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+    0xCCAB: "TLS_PSK_WITH_CHACHA20_POLY1305_SHA256",
     0xCCAC: "TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256",
 }
 GROUPS = {
@@ -343,7 +346,8 @@ def decode(message: str, data: bytes, tls13: bool) -> dict:
     elif message == "ClientKeyExchange":
         # The same: the identity comes first, and its length has two bytes. No public key is empty.
         psk = {"psk": body.part(2).data.decode("ascii", "replace")} if body.data[:1] == b"\0" else {}
-        fields = {**psk, "public_key": body.part(1).data.hex()}
+        # And it is all that there is without a fresh key exchange (RFC 4279, 2).
+        fields = psk if psk and not body else {**psk, "public_key": body.part(1).data.hex()}
     elif message == "Finished":
         fields = {"verify_data": body.take(len(body.data)).hex()}
     else:

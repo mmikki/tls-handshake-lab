@@ -14,7 +14,7 @@ don't know. Runs from before 2026-12-24 have no number, and are read as version
 
 | Field | Meaning |
 |---|---|
-| program | `client` or `server`; or `attacker`, who sends a copy of the client's early data, if the setup has one |
+| program | `client` or `server`; or `attacker`, if the setup has one: who sends a copy of the client's early data, or records the connection and gets the pre-shared key later |
 | event | The event's name, from the tables below |
 | t | Seconds, as a number, by the computer's monotonic clock. All programs read the same clock, so their times can be compared, but only within a run. `lab.text` has none |
 
@@ -65,7 +65,12 @@ wrong; `problems` is the same in words.
 | `wire.copied` | `records` | The attacker has what the client sent on its second connection before the server had answered: so many TLS records |
 | `wire.record` | `way`, `bytes` | It `sent` one of them to the server, or `received` one from it, as it is on the wire |
 
-What the server does on the attacker's connection comes after its last
+| `wire.recorded` | `records` | The attacker has a recording of the whole connection, from both sides: so many TLS records |
+| `lab.leaked` | `identity`, `key` | The attacker has got the pre-shared key, after the connection was over, and the name it goes by |
+| `wire.opened` | `sender`, `text` | The attacker made the keys from the pre-shared key and the recording, and read the data in a record that the `client` or the `server` sent |
+| `wire.sealed` | `sender`, `records` | A record of `sender`'s doesn't open, so the attacker stops. `records` is how many are left, with that one |
+
+An attacker does one or the other. What the server does on the attacker's connection, if there is one, comes after its last
 `lab.reconnect`. That connection always ends with `lab.failed`, and the server
 ends with `lab.done` all the same.
 

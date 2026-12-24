@@ -58,9 +58,9 @@ typedef struct {
 } lab_psk;
 
 /* Reads a file of one line, IDENTITY:KEY with the key in hexadecimal, records
- * it, and has TLS 1.3 take nothing but such a key, with fresh ones besides.
- * In TLS 1.2 the cipher suites say so. */
-int lab_read_psk(const char *path, lab_psk *psk, mbedtls_ssl_config *conf);
+ * it, and has TLS 1.3 take nothing but such a key: "with" a fresh key exchange
+ * besides, or "without". In TLS 1.2 the cipher suites say which. */
+int lab_read_psk(const char *path, lab_psk *psk, const char *fresh, mbedtls_ssl_config *conf);
 
 /* "a,b" to a NULL-terminated list, which points into text. */
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1]);

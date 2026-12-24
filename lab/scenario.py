@@ -115,6 +115,8 @@ SUITES = {"aes128": (0x1301, 0xC02B, 0xC02F), "aes256": (0x1302, 0xC02C, 0xC030)
 # The same with a pre-shared key and a fresh key exchange. In TLS 1.2 Mbed TLS
 # has one with ChaCha20, and none with AES-GCM.
 PSK_SUITES = {"aes128": (0x1301,), "aes256": (0x1302,), "chacha20": (0x1303, 0xCCAC)}
+# And with the pre-shared key alone.
+ALONE_SUITES = {"aes128": (0x1301, 0x00A8), "aes256": (0x1302, 0x00A9), "chacha20": (0x1303, 0xCCAB)}
 CIPHERS = {
     "": "all that Mbed TLS has",
     "aes128": "AES-128-GCM only",
@@ -385,6 +387,24 @@ BOTH = {
             "unknown": "the server has none for this client",
         },
     ),
+    "fresh": Choice(
+        "Fresh keys besides the pre-shared one",
+        "With a pre-shared key, a fresh key exchange can be left out: less to compute, for a small device. But then "
+        "everything hangs on that one key, for past connections too.",
+        {
+            "": "yes: they do a key exchange too",
+            "none": "no: every key is made from the pre-shared one alone",
+        },
+    ),
+    "leak": Choice(
+        "The pre-shared key leaks",
+        "Someone on the path can record a connection now, and wait. A device may be stolen or taken apart years later, "
+        "and its key read from it.",
+        {
+            "": "no",
+            "later": "someone who recorded the connection gets the key afterwards",
+        },
+    ),
     "resume": Choice(
         "Connect again",
         "The server gives the client a ticket, or remembers the session itself. So the next connection can go on from "
@@ -474,6 +494,10 @@ PRESETS = [
      {"psk": "same"}),
     ("The right name, the wrong key", "The client says it is device-1, but its key isn't the one the server has for it.",
      {"psk": "other-key"}),
+    ("The key leaks, and nothing is lost", "Someone recorded the connection and gets the key later. The fresh key exchange keeps it closed.",
+     {"psk": "same", "leak": "later"}),
+    ("The key leaks, and all is read", "The same, but they left out the key exchange. Now the recording opens.",
+     {"psk": "same", "fresh": "none", "leak": "later"}),
     ("An older server", "The client offers TLS 1.3 and 1.2. The server has only 1.2, so that is what they speak.",
      {"tls": "1.3,1.2", "server_tls": "1.2"}),
     ("No version in common", "The client has only TLS 1.2, and the server no longer takes it: it refuses at once.",
@@ -533,6 +557,14 @@ def checked(given: dict) -> dict[str, str]:
     if setup["psk"] and (setup["broken"] or setup["client_auth"]):
         what = "make a mistake in" if setup["broken"] else "ask the client for"
         raise ValueError(f"With a pre-shared key there is no certificate to {what}: choose one or the other.")
+    if setup["fresh"] and not setup["psk"]:
+        raise ValueError(
+            "Without a pre-shared key, the key exchange is all that the keys are made from: it can't be left out."
+        )
+    if setup["leak"] and (setup["psk"] != "same" or setup["resume"]):
+        raise ValueError(
+            "The key can leak only if both sides have the same one, and the lab's attacker reads one connection: don't connect again."
+        )
     if setup["early"] and setup["resume"] != "yes" and (setup["early"], setup["resume"]) != ("yes", "lost"):
         raise ValueError("Early data needs a ticket from the connection before: choose to connect again with one.")
     return setup

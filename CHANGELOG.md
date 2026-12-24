@@ -11,7 +11,11 @@ All notable changes are listed here. The format follows
   handshake is over, the server takes it or not, and an attacker on the path,
   with a lane of their own in the diagram, sends the same bytes again. A server
   that takes each ticket only once does the request once.
-- The events have new names and a new `program`, `attacker`, for this. Their
+- **A pre-shared key without a fresh key exchange, and one that leaks:** two
+  lessons, and two choices for setups of your own. Someone records the connection
+  and gets the key later. They can read it all if there was no fresh key
+  exchange, and nothing if there was.
+- The events have new names and a new `program`, `attacker`, for these. Their
   format is still version 1.
 
 ## [0.1.0] - 2026-12-24

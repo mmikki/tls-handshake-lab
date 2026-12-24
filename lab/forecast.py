@@ -40,7 +40,7 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
     if setup["psk"]:
         found |= key_conflicts(setup, common)
     client_groups, server_groups = groups(setup["groups"]), groups(setup["server_groups"])
-    if not set(client_groups) & set(server_groups):
+    if not setup["fresh"] and not set(client_groups) & set(server_groups):
         found["groups"] = (
             f"No group in common: the client offers {listed(client_groups)}, and the server takes {listed(server_groups)}."
         )
@@ -122,7 +122,7 @@ def key_conflicts(setup: dict[str, str], common: set[str]) -> dict[str, str]:
             "AES-256-GCM is the only cipher in common. In TLS 1.3 it goes with the hash SHA-384, and a pre-shared key goes "
             "with SHA-256 unless both sides agreed on another."
         )
-    if agreed(setup) == "1.2" and common and "chacha20" not in common:
+    if agreed(setup) == "1.2" and not setup["fresh"] and common and "chacha20" not in common:
         found["key-cipher"] = (
             f"{' and '.join(CIPHERS[c].removesuffix(' only') for c in SUITES if c in common)}: in TLS 1.2, Mbed TLS has no "
             "such cipher for a pre-shared key with fresh keys besides, only ChaCha20-Poly1305."

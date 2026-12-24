@@ -24,7 +24,8 @@ SECTIONS = {
     (8446, "4.6.1"): "New Session Ticket Message", (8446, "C.4"): "Client Tracking Prevention",
     (5077, "3.1"): "Overview", (5077, "3.3"): "NewSessionTicket Handshake Message",
     (5077, "3.4"): "Interaction with TLS Session ID", (5077, "5.8"): "Identity Privacy, Anonymity, and Unlinkability",
-    (8446, "4.2.11.2"): "PSK Binder", (4279, "2"): "PSK Key Exchange Algorithm", (4279, "7.3"): "Identity Privacy",
+    (8446, "4.2.11.2"): "PSK Binder", (4279, "2"): "PSK Key Exchange Algorithm", (4279, "7.3"): "Identity Privacy", (4279, "7.1"): "Perfect Forward Secrecy (PFS)",
+    (8446, "4.2.9"): "Pre-Shared Key Exchange Modes", (8446, "E.1"): "Handshake",
     (5489, "2"): "ECDHE_PSK Key Exchange Algorithm",
     (5246, "7.3"): "Handshake Protocol Overview", (5246, "F.1.4"): "Resuming Sessions",
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
@@ -100,12 +101,22 @@ def client_hello(f: dict, tls13: bool) -> dict:
                 else "speaks: this server falls back to hello/1."
             )
         )
-    if tls13:
+    if tls13 and "key_share" not in f:
+        text += (
+            "\n\nThere is no key share in it, and psk_key_exchange_modes says psk_ke: the client wants no fresh key exchange. "
+            "Every key will be made from what both have already. That is less to compute, but gives up forward secrecy: "
+            "whoever gets that secret later can read this connection, if they recorded it."
+        )
+    elif tls13:
         text += (
             f"\n\nThe key share ({f.get('key_share', 'none')}) is a guess: the client sends its public key at once, for "
             "a group it expects the server to take. When it is right, TLS 1.3 saves a round trip over TLS 1.2."
         )
-    rfc = [(8446, "4.1.2"), (8446, "4.2.1"), (8446, "4.2.8")] if tls13 else [(5246, "7.4.1.2")]
+    rfc = (
+        [(8446, "4.1.2"), (8446, "4.2.1"), (8446, "4.2.8" if "key_share" in f else "4.2.9")]
+        if tls13
+        else [(5246, "7.4.1.2")]
+    )
     if "psk" in f:
         text += (
             f"\n\nIt says that it has a key from beforehand, and by which name: {f['psk']}. It proves it too, with a "
@@ -118,7 +129,7 @@ def client_hello(f: dict, tls13: bool) -> dict:
             "\n\nIts cipher suites, with PSK in their names, say that it has a key from beforehand. Which one, it says "
             "later, in its ClientKeyExchange."
         )
-        rfc += [(5489, "2")]
+        rfc += [(5489 if any("ECDHE_PSK" in s for s in f.get("cipher_suites", [])) else 4279, "2")]
     if "ticket" in f:
         text += (
             f"\n\nIt also shows the ticket from the connection before ({f['ticket']}), and so asks to go on from there. "
@@ -185,6 +196,8 @@ def resumed(f: dict, tls13: bool) -> dict:
             if f.get("key_share")
             else "There is no new key exchange, so someone who steals the ticket's key later can read this connection."
         )
+        if f.get("by_key") and not f.get("key_share"):
+            shares += " So can someone who gets the pre-shared key: the ticket's secret was made from it, without anything fresh."
         return about(f"{text}\n\n{shares}", (8446, "2.2"), (8446, "4.2.11"))
     return about(
         text + "\n\nIn TLS 1.2 there is no new key exchange either: both use the first connection's master secret again. So "
@@ -234,6 +247,13 @@ def server_hello(f: dict, tls13: bool) -> dict:
             "no certificate and signs nothing: only a side with the same key can go on from here, and that is how the "
             "client knows the server too."
         )
+    if tls13 and "key_share" not in f:
+        return about(
+            text + "\n\nIt has no key share, as they do no fresh key exchange. Both now make the same keys from the pre-shared one and "
+            "the two hellos, and everything after this is encrypted. But the hellos are there for anyone to read, so the "
+            "pre-shared key is all that keeps this connection secret, for as long as someone keeps a recording of it.",
+            (8446, "4.1.3"), (8446, "4.2.9"), (8446, "7.1"), (8446, "2.2"),
+        )  # fmt: skip
     if tls13:
         return about(
             text + f"\n\nIts own key share ({f.get('key_share')}) completes the key exchange: from the other's public key "
@@ -266,6 +286,12 @@ def server_hello(f: dict, tls13: bool) -> dict:
         text += (
             f"\n\nIt also answers ALPN: they will speak {f['alpn']}. In TLS 1.2 this is visible to anyone on the path."
         )
+    if f.get("by_key") and "ECDHE" not in f.get("cipher_suite", ""):
+        text += (
+            "\n\nThe suite's name says how they agree on keys: PSK, the key that both have from beforehand, and nothing else. So "
+            "the server sends no certificate, and no key of its own either."
+        )
+        return about(text, (5246, "7.4.1.3"), (4279, "2"), (7301, "3.2"), *rfc)
     if f.get("by_key"):
         text += (
             "\n\nThe suite's name says how they agree on keys: ECDHE, a fresh key exchange, and PSK, the key that both have "
@@ -503,6 +529,14 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
         )  # fmt: skip
     if name == "ServerHelloDone":
         return about("The server has said all it has to, and waits for the client.", (5246, "7.4.5"))
+    if name == "ClientKeyExchange" and f.get("by_key") and "public_key" not in f:
+        return about(
+            f"The client says by which name the server knows its key, {f.get('psk')}. There is nothing else in it: without a fresh key "
+            "exchange, both make the secret from the pre-shared key alone. So whoever gets that key later can read this "
+            "connection, if they recorded it: there is no forward secrecy.\n\nThe name isn't encrypted, so anyone on the path can follow this "
+            "client. The key itself isn't sent.",
+            (4279, "2"), (4279, "7.1"), (4279, "7.3"),
+        )  # fmt: skip
     if name == "ClientKeyExchange" and f.get("by_key"):
         return about(
             f"The client says by which name the server knows its key, {f.get('psk')}, and sends its public key for this "
@@ -816,7 +850,7 @@ STATES = {
     "SERVER_FINISHED": ("server", "Finished"),
 }
 # These have no message in some handshakes, and Mbed TLS passes through them all the same.
-MAYBE = {"CERTIFICATE_REQUEST", "SERVER_CERTIFICATE", "CLIENT_CERTIFICATE", "CERTIFICATE_VERIFY",
+MAYBE = {"SERVER_KEY_EXCHANGE", "CERTIFICATE_REQUEST", "SERVER_CERTIFICATE", "CLIENT_CERTIFICATE", "CERTIFICATE_VERIFY",
          "CLIENT_CCS_AFTER_SERVER_FINISHED", "SERVER_CCS_AFTER_SERVER_HELLO"}  # fmt: skip
 SURE = {"SERVER_CERTIFICATE", "CERTIFICATE_VERIFY"}  # but TLS 1.3 comes to these only for a message
 WORK = {
@@ -867,6 +901,32 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "had answered. Now they open a connection of their own and send the same bytes. They have no key, "
             "no ticket's secret and no certificate: in the lab, they get nothing but those bytes.\n\nIt needn't be a break-in: "
             "whoever runs a network that the client uses can do this.", *([(8446, "8"), (8446, "E.5")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "wire.recorded":
+        return about(
+            f"Someone on the path has recorded all that the two sent, {counted(e['records'])}. It is over now, and they couldn't read what was "
+            "encrypted. But a recording can wait.", *([(8446, "E.1")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "lab.leaked":
+        return about(
+            f"Years may have passed. Now the same person has got hold of the key for {e['identity']}: from a device that was stolen or "
+            "thrown away, from a backup, or from the server. In the lab they get nothing else, and work out every other key "
+            "themselves from the recording, by the RFCs' formulas.", (8446, "7.1") if tls13 else (4279, "7.1"),
+        )  # fmt: skip
+    if kind == "wire.opened":
+        what = "request" if e["sender"] == "client" else "answer"
+        return about(
+            f"They read the {what}. With the pre-shared key and the messages that are in the clear, they made the same keys as the {e['sender']}, "
+            "as nothing else went into them.\n\nEvery connection that this key alone ever protected is open to them now, as far as "
+            "they recorded it. A fresh key exchange would have prevented this.",
+            *([(8446, "2.2"), (8446, "E.1")] if tls13 else [(4279, "7.1")]),
+        )  # fmt: skip
+    if kind == "wire.sealed":
+        return about(
+            f"The key isn't enough. The {e['sender']}'s first encrypted record doesn't open, and so nor do those after it. The two also did a key exchange, "
+            "and what it gave went into the keys. That was never sent, and both threw it away.\n\nThis is forward secrecy: a "
+            "key that leaks later doesn't open what was said before. But from now on, whoever has it can pose as either side.",
+            *([(8446, "2.2"), (8446, "E.1")] if tls13 else [(5489, "2")]),
         )  # fmt: skip
     if kind == "lab.no_early_data":
         return about(
@@ -1177,10 +1237,10 @@ def ordinal(number: int) -> str:
     return {1: "first", 2: "second", 3: "third"}.get(number, f"{number}th")
 
 
-def derived(e: dict, tls13: bool, resumed: bool, by_key: bool) -> dict:
+def derived(e: dict, tls13: bool, resumed: bool, by_key: bool, fresh: bool = True) -> dict:
     """What a secret or a set of keys is made of, and what for. `resumed` is
-    whether this connection goes on from an earlier one, and `by_key` whether
-    the two have a pre-shared key."""
+    whether this connection goes on from an earlier one, `by_key` whether the
+    two have a pre-shared key, and `fresh` whether they did a key exchange."""
     name = e["name"]
     if name == "early data keys":
         return about(
@@ -1223,6 +1283,12 @@ def derived(e: dict, tls13: bool, resumed: bool, by_key: bool) -> dict:
             "encrypted with it."
         )
         return about(f"The first step of TLS 1.3's key schedule. It is made {source}", (8446, "7.1"))
+    if name == "handshake secret" and not fresh:
+        return about(
+            "A key exchange would come in here. There is none, so zeros go in instead, and this is made from the early secret alone. "
+            f"So whoever has the {'ticket' if resumed else 'pre-shared key'}{chr(39) + 's secret' if resumed else ''} can make it too, and every key after it: the rest that goes in is in the "
+            "messages.", (8446, "7.1"), (8446, "2.2"),
+        )  # fmt: skip
     if name == "handshake secret":
         return about(
             "The key exchange comes in here: this is made from the early secret, and from what the two key shares give. "
@@ -1255,6 +1321,12 @@ def derived(e: dict, tls13: bool, resumed: bool, by_key: bool) -> dict:
             "The first connection's master secret, used again: the client kept it, and the server remembered it, or has it from "
             "the ticket. "
             "So whoever learns it can read both connections.", (5246, "8.1"), (5077, "3.1"),
+        )  # fmt: skip
+    if by_key and not fresh:
+        return about(
+            "Made from the pre-shared key, with the label extended master secret and a hash of the handshake so far. That much of the "
+            "handshake is in the clear, so whoever has the pre-shared key and a recording can make it too.",
+            (4279, "2"), (4279, "7.1"), (7627, "4"),
         )  # fmt: skip
     if by_key:
         return about(
