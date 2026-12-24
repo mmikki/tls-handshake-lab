@@ -320,8 +320,46 @@ static void on_key(void *ctx, mbedtls_ssl_key_export_type type, const unsigned c
     end();
 }
 
+static void put_ids(const char *key, const uint16_t *ids)
+{
+    fprintf(stderr, ",\"%s\":[", key);
+    for (size_t i = 0; ids != NULL && ids[i] != 0; i++) {
+        fprintf(stderr, "%s%u", i > 0 ? "," : "", ids[i]);
+    }
+    putc(']', stderr);
+}
+
+/* What this side takes, from Mbed TLS's own settings, in its order. */
+static void settings(const mbedtls_ssl_config *conf)
+{
+    begin("tls.settings");
+    fprintf(stderr, ",\"versions\":[");
+    const char *comma = "";
+    for (int v = conf->MBEDTLS_PRIVATE(max_tls_version); v >= (int)conf->MBEDTLS_PRIVATE(min_tls_version); v--) {
+        fprintf(stderr, "%s%d", comma, v);
+        comma = ",";
+    }
+    fputs("],\"cipher_suites\":[", stderr);
+    const int *suites = conf->MBEDTLS_PRIVATE(ciphersuite_list);
+    for (size_t i = 0; suites != NULL && suites[i] != 0; i++) {
+        fprintf(stderr, "%s%d", i > 0 ? "," : "", suites[i]);
+    }
+    putc(']', stderr);
+    put_ids("groups", conf->MBEDTLS_PRIVATE(group_list));
+    put_ids("signature_algorithms", conf->MBEDTLS_PRIVATE(sig_algs));
+    fputs(",\"alpn\":[", stderr);
+    const char *const *alpn = conf->MBEDTLS_PRIVATE(alpn_list);
+    for (size_t i = 0; alpn != NULL && alpn[i] != NULL; i++) {
+        fputs(i > 0 ? "," : "", stderr);
+        put_string(alpn[i], strlen(alpn[i]));
+    }
+    putc(']', stderr);
+    end();
+}
+
 void lab_observe_conf(mbedtls_ssl_config *conf, int debug_level)
 {
+    settings(conf);
     mbedtls_debug_set_threshold(debug_level);
     mbedtls_ssl_conf_dbg(conf, on_debug, NULL);
     mbedtls_ssl_conf_verify(conf, on_verify, NULL);

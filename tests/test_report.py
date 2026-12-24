@@ -72,6 +72,7 @@ STORY = (
     "cert.unfit",
     "cert.unchecked",
     "tls.sni",
+    "tls.choice",
     "tls.psk",
     "lab.psk",
     "lab.reconnect",

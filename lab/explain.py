@@ -12,7 +12,8 @@ SECTIONS = {
     (8446, "4.4.4"): "Finished", (8446, "5.2"): "Record Payload Protection", (8446, "6.1"): "Closure Alerts",
     (8446, "6.2"): "Error Alerts", (8446, "7.1"): "Key Schedule", (8446, "7.3"): "Traffic Key Calculation", (8446, "A.1"): "Client", (8446, "A.2"): "Server",
     (8446, "D.4"): "Middlebox Compatibility Mode",
-    (8446, "4.2.1"): "Supported Versions", (8446, "D.1"): "Negotiating with an Older Server",
+    (8446, "4.2.1"): "Supported Versions", (8446, "4.1.1"): "Cryptographic Negotiation",
+    (8446, "4.2.3"): "Signature Algorithms", (8446, "4.2.7"): "Supported Groups", (5246, "7.4.1.4.1"): "Signature Algorithms", (8446, "D.1"): "Negotiating with an Older Server",
     (8446, "D.2"): "Negotiating with an Older Client",
     (5246, "7.1"): "Change Cipher Spec Protocol", (5246, "7.2.1"): "Closure Alerts", (5246, "7.2.2"): "Error Alerts",
     (5246, "7.4.1.2"): "Client Hello", (5246, "7.4.1.3"): "Server Hello", (5246, "7.4.2"): "Server Certificate",
@@ -499,6 +500,65 @@ def certificate_issuer(e: dict) -> dict:
     )  # fmt: skip
 
 
+PLURALS = {"version": "versions of TLS", "cipher suite": "cipher suites", "group": "groups",
+           "protocol": "application protocols", "signature": "ways to sign"}  # fmt: skip
+RULES = {
+    "the newest": "Both sides want the newest version, so that is the one.",
+    "the first that the other side offers": "Mbed TLS goes by the other side's order here: it takes the first one offered "
+    "that it can use.",
+    "the first of its own": "Mbed TLS goes by its own order here: it takes the first of its own that the client offers.",
+    "the one whose key came along": "The client sent a key for this group already, as a guess. The server takes it, even if "
+    "it likes another better, as asking for that one would cost a round trip.",
+    "the one with the cipher suite's hash": "Mbed TLS's client doesn't go by the server's order in TLS 1.2: it signs with "
+    "the hash that the cipher suite has.",
+}
+
+
+def choice(e: dict, tls13: bool) -> dict:
+    """What a side chose, and from what (lab/choices.py)."""
+    what, chosen, both = e["what"], e["chosen"], e["details"]["in_common"]
+    chooser, other = e["program"], "server" if e["program"] == "client" else "client"
+    plural, offered, own = PLURALS[what], e["details"]["offered"], e["details"]["taken"]
+    rfc = {
+        "version": [(8446, "4.2.1")],
+        "cipher suite": [(8446, "4.1.1")] if tls13 else [(5246, "7.4.1.3")],
+        "group": [(8446, "4.1.1"), (8446, "4.2.7")] if tls13 else [(8422, "5.4")],
+        "protocol": [(7301, "3.2")],
+        "signature": [(8446, "4.2.3")] if tls13 else [(5246, "7.4.1.4.1")],
+    }[what]
+    if not chosen:
+        return about(
+            f"The two have no {plural} in common that would do, so the handshake can't go on.\n\nThe {other} offers "
+            f"{some(offered)}.\n\nThe {chooser} takes {some(own)}.",
+            *rfc,
+        )
+    text = f"The {chooser} chooses {chosen}. "
+    if len(both) == 1:
+        text += f"It is the only one of the {other}'s {plural} that would do, so there was nothing to choose."
+    else:
+        text += f"{len(both)} of the {other}'s {plural} would do: {some(both)}.\n\n{RULES[e['rule']]}"
+    if len(offered) > len(both):
+        text += f"\n\nThe {other} offers more: {some([x for x in offered if x not in both])}. " + {
+            "cipher suite": "Those are for another version or another kind of key, or the server doesn't take them.",
+            "signature": f"Those don't fit the key in the {chooser}'s certificate, or the version"
+            + (", or go with another hash." if "hash" in e["rule"] else "."),
+        }.get(what, f"The {chooser} can't use those.")
+    if what == "signature" and not tls13 and chosen.startswith("ecdsa_"):
+        text += (
+            "\n\nIn TLS 1.2 such a name stands for ECDSA and the hash only, so a key on another curve can sign by it too. In "
+            "TLS 1.3 the curve counts as well."
+        )
+    return about(text, *rfc)
+
+
+def some(names: list[str], most: int = 6) -> str:
+    """The first few of a list, as the whole can be long. The step's fields have it all."""
+    if not names:
+        return "none"
+    left = len(names) - most
+    return ", ".join(names[:most]) + (f" and {left} more" if left > 0 else "")
+
+
 def certificate_check(e: dict) -> dict:
     """One check of one certificate, which Mbed TLS made."""
     checker, good = e["program"], e["result"] == "good"
@@ -696,7 +756,7 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             if e["chosen"]
             else f"The client asked for {e['asked']}, and the server has no certificate for it."
         )
-        return about(text, (6066, "3"))
+        return about(f"{text} Its hosts are {e['hosts'].replace(', ', ' and ')}.", (6066, "3"))
     if kind == "lab.psk":
         return about(
             f"The {e['program']} was given this key beforehand, and it is for {e['identity']}. Whoever has it can pose as either "

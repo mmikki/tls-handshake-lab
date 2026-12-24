@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import explain
+from choices import choices
 from compare import failures
 from keys import keys
 from messages import messages
@@ -81,6 +82,10 @@ def check_label(e: dict) -> str:
     return f"{common_name(e['subject'])}: {asked[e['check']]}"
 
 
+def choice_label(e: dict) -> str:
+    return f"chooses the {e['what']}" if e["chosen"] else f"no {e['what']} to choose"
+
+
 def caption(e: dict) -> tuple[str, str, bool] | None:
     """The label and detail of an event that is part of the story, and
     whether it went well. The others are shown on request."""
@@ -126,6 +131,10 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
     if kind == "lab.psk":
         return f"has a key for {e['identity']}", f"{e['key'][:16]}\u2026", True
+    if kind == "tls.choice":
+        if e["chosen"] and len(e["details"]["in_common"]) < 2:
+            return None  # there on request: nothing was left to choose
+        return choice_label(e), e["chosen"] or "none in common", bool(e["chosen"])
     if kind == "tls.psk":
         good = e["result"] == "known"
         return f"a key for {e['identity']}?", "it has one" if good else "it has none", good
@@ -156,6 +165,8 @@ def for_the_lab(model: dict) -> dict:
             step["group"], step["style"] = "", "dut" if good else "rejected"
         elif step["record"]["attributes"].get("event") == "tls.derived":
             step["label"] = step["record"]["attributes"]["name"]
+        elif step["record"]["attributes"].get("event") == "tls.choice":
+            step["label"], step["detail"] = (choice_label(e := step["record"]["attributes"]), e["chosen"])
         elif step["record"]["attributes"].get("event") == "cert.check":
             step["label"], step["detail"] = (check_label(e := step["record"]["attributes"]), e["found"])
     return model
@@ -218,6 +229,9 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
             )
             about = explain.event(e, tls13, now in asked, forgotten)
             steps.append((e["t"], e["program"], {"level": level, **fields, "about": about}))
+    for e in choices(timeline):
+        fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
+        steps.append((e["t"], e["program"], {"level": "info", **fields, "about": explain.choice(e, tls13)}))
     for e in (k for program in PEER for k in keys(timeline, program)):
         fields = {k: v for k, v in e.items() if k not in ("t", "program", "connection")}
         about = explain.derived(e, tls13, e["connection"] in resumed, by_key)

@@ -21,7 +21,7 @@ certificate's chain was refused.
 |---|---|---|
 | TLS-3 states | Each step, on both sides, as our own event | Nothing |
 | TLS-4 messages | Every message's bytes in plaintext, both directions, from the dumps made before encryption and after decryption | The fields must be decoded from the bytes, by the lab |
-| TLS-5 decisions | What was chosen: version, cipher suite, group and signature algorithm in the debug output, SNI in our callback, ALPN from the API. What it was chosen from: the ClientHello and the scenario | The reason a candidate was passed over is given for some choices only |
+| TLS-5 decisions | What was chosen: version, cipher suite, group and signature algorithm in the debug output, SNI in our callback, ALPN from the API. What it was chosen from: the ClientHello, and the lists in Mbed TLS's settings (`tls.settings`) | The reason a candidate was passed over is given for some choices only. The lab tells the rule instead |
 | TLS-6 certificate checks | The chain, and each certificate's result with its flags | **Which check failed, when the flag is "not trusted"** (below) |
 | TLS-7 alerts | Each alert sent and received, with level and number, and the error that led to it | The link from the check to the alert is the order of events, not a field |
 | TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The four traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
@@ -106,9 +106,19 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   `insufficient_security`. In TLS 1.2 it has by then sent its ServerHello and
   certificate. With no cipher suite in common, it does send the alert. Found
   in Mbed TLS 4.1.2.
-- **Whose order decides the cipher suite** differs: in TLS 1.3 Mbed TLS's
-  server takes the first of the client's that it has, and in 1.2 the first of
-  its own, unless it is told otherwise.
+- **Whose order decides** differs from choice to choice, in Mbed TLS 4.1.2:
+
+  | Choice | TLS 1.3 | TLS 1.2 |
+  |---|---|---|
+  | Cipher suite | the client's | the server's, unless it is told otherwise |
+  | Group | the one whose key the client sent, or else the client's | the server's |
+  | Application protocol | the server's | the server's |
+  | The server's signature | the client's | the client's |
+  | The client's signature | the server's | nobody's: it takes the cipher suite's hash |
+
+  A pre-shared key in TLS 1.3 leaves only the suites with SHA-256.
+- **A signature's name means less in TLS 1.2.** There `ecdsa_secp256r1_sha256`
+  is only ECDSA with SHA-256, so a P-384 key signs by that name too.
 
 - **In TLS 1.2, the groups are for the certificates' keys too.** A side
   refuses an ECDSA certificate whose curve isn't among its own groups, even
