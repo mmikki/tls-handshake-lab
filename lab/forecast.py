@@ -15,7 +15,7 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
     found = {}
     if setup["sni"] == "other.example":
         found["host"] = "The client asks for other.example, and the server doesn't have that host."
-    if setup["sni"] == NO_SNI and setup["names"] == "own" and not setup["checks"]:
+    if setup["sni"] == NO_SNI and not setup["psk"] and setup["names"] == "own" and not setup["checks"]:
         found["name"] = (
             "The client doesn't say which host it wants, so the server sends the certificate of its first one. "
             f"That doesn't name {UNSAID}, and the client checks the name."
@@ -26,15 +26,20 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
             f"No protocol in common: the client offers {listed(offered)}, and the server speaks {listed(spoken)}."
         )
     ciphers, taken = setup["ciphers"], setup["server_ciphers"]
-    if not set(ciphers and [ciphers] or SUITES) & set(taken and [taken] or SUITES):
+    common = set(ciphers and [ciphers] or SUITES) & set(taken and [taken] or SUITES)
+    if not common:
         found["ciphers"] = (
             f"No cipher in common: the client offers {CIPHERS[ciphers]}, and the server takes {CIPHERS[taken]}."
         )
+    if setup["psk"]:
+        found |= key_conflicts(setup, common)
     client_groups, server_groups = groups(setup["groups"]), groups(setup["server_groups"])
     if not set(client_groups) & set(server_groups):
         found["groups"] = (
             f"No group in common: the client offers {listed(client_groups)}, and the server takes {listed(server_groups)}."
         )
+    if setup["psk"]:
+        return found  # nobody shows a certificate
     # In TLS 1.3 the groups are for the key exchange only.
     curve = CURVES.get(setup["key"])
     if setup["tls"] == "1.2" and setup["checks"] != "nothing" and curve and curve not in client_groups:
@@ -44,6 +49,26 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
         )
     if setup["client_auth"] == "required":
         found |= client_conflicts(setup, server_groups)
+    return found
+
+
+def key_conflicts(setup: dict[str, str], common: set[str]) -> dict[str, str]:
+    """Why the two can't use a pre-shared key."""
+    found = {}
+    if setup["psk"] == "other-key":
+        found["key"] = "Both sides have a key for device-1, but not the same one."
+    if setup["psk"] == "unknown":
+        found["key"] = "The client's key is for device-1, and the server has none for it."
+    if setup["tls"] == "1.3" and common == {"aes256"}:
+        found["key-cipher"] = (
+            "AES-256-GCM is the only cipher in common. In TLS 1.3 it goes with the hash SHA-384, and a pre-shared key goes "
+            "with SHA-256 unless both sides agreed on another."
+        )
+    if setup["tls"] == "1.2" and common and "chacha20" not in common:
+        found["key-cipher"] = (
+            f"{' and '.join(CIPHERS[c].removesuffix(' only') for c in SUITES if c in common)}: in TLS 1.2, Mbed TLS has no "
+            "such cipher for a pre-shared key with fresh keys besides, only ChaCha20-Poly1305."
+        )
     return found
 
 

@@ -71,6 +71,8 @@ STORY = (
     "cert.unfit",
     "cert.unchecked",
     "tls.sni",
+    "tls.psk",
+    "lab.psk",
     "lab.reconnect",
     "lab.ticket_key",
     "tls.connected",
@@ -93,6 +95,10 @@ def runs():
             choices = {"tls": tls, "resume": resume, "client_auth": "required", "client_cert": "good"}
             yield pytest.param(choices, id=f"{tls}-ticket-{resume}")
         yield pytest.param({"tls": tls, "sni": "none"}, id=f"{tls}-no-sni")
+        for psk in ("same", "other-key", "unknown"):
+            yield pytest.param({"tls": tls, "psk": psk}, id=f"{tls}-key-{psk}")
+        for resume in ("yes", "lost"):
+            yield pytest.param({"tls": tls, "psk": "same", "resume": resume}, id=f"{tls}-key-ticket-{resume}")
         yield pytest.param({"tls": tls, "trusts": "intermediate"}, id=f"{tls}-trusts-intermediate")
         for checks in ("no-name", "nothing"):
             yield pytest.param({"tls": tls, "checks": checks, "broken": "wrong-name"}, id=f"{tls}-checks-{checks}")

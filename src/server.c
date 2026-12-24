@@ -1,6 +1,6 @@
 /* The lab's server: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
@@ -8,7 +8,8 @@
  * without a ticket; keep, for two, where the first gives a ticket for the
  * second; or lose, where the server has another key for its tickets by then.
  * USAGE is mind or ignore: whether the server minds that a certificate of its
- * own isn't for servers. */
+ * own isn't for servers. PSK is the file of a key that it shares with a client,
+ * to use instead of certificates, or "-". */
 #include "lab.h"
 
 #include <signal.h>
@@ -60,6 +61,29 @@ static void overlook_usage(mbedtls_x509_crt *crt)
     crt->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE;
 }
 
+static lab_psk shared;
+static const char *client_identity; /* the client's, once its key is looked up */
+
+/* The client says which key it has. Mbed TLS checks then that it has it. */
+static int on_psk(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *identity, size_t len)
+{
+    (void)ctx;
+    char asked[256];
+    for (size_t i = 0; i < len; i++) {
+        if (identity[i] < 0x20 || identity[i] > 0x7E) {
+            return -1; /* not a name but a ticket, which couldn't be opened */
+        }
+    }
+    snprintf(asked, sizeof asked, "%.*s", (int)len, (const char *)identity);
+    int known = strcmp(asked, shared.identity) == 0;
+    lab_event("tls.psk", "identity", asked, "result", known ? "known" : "unknown", NULL);
+    if (!known) {
+        return -1;
+    }
+    client_identity = shared.identity;
+    return mbedtls_ssl_set_hs_psk(ssl, shared.key, sizeof shared.key);
+}
+
 /* The key that seals the tickets, which only the server has. */
 static int new_ticket_key(mbedtls_ssl_ticket_context *tickets)
 {
@@ -76,6 +100,7 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
     mbedtls_net_init(&conn);
     mbedtls_ssl_init(&ssl);
     chosen = hosts[0].name;
+    client_identity = NULL;
     int ret;
     if ((ret = mbedtls_ssl_setup(&ssl, conf)) != 0) {
         return lab_fail("setup", ret);
@@ -98,8 +123,11 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
     }
     request[ret] = '\0';
     lab_event("app.request", "text", (const char *)request, NULL);
-    /* Who the client is: only what a checked certificate says. */
+    /* Who the client is: only what a checked certificate or its key says. */
     char client[128] = "";
+    if (client_identity != NULL) {
+        snprintf(client, sizeof client, "%s", client_identity);
+    }
     const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&ssl);
     if (peer != NULL && mbedtls_ssl_get_verify_result(&ssl) == 0) {
         mbedtls_x509_dn_gets(client, sizeof client, &peer->subject);
@@ -125,8 +153,8 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
 
 int main(int argc, char **argv)
 {
-    if (argc < 13 || (argc - 10) % 3 != 0 || (argc - 10) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 14 || (argc - 11) % 3 != 0 || (argc - 11) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -145,7 +173,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 10; i < argc; i += 3) {
+    for (int i = 11; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -170,6 +198,12 @@ int main(int argc, char **argv)
         mbedtls_ssl_conf_ca_chain(&conf, &client_ca, NULL);
         mbedtls_ssl_conf_authmode(&conf, strcmp(argv[6], "optional") == 0 ? MBEDTLS_SSL_VERIFY_OPTIONAL
                                                                           : MBEDTLS_SSL_VERIFY_REQUIRED);
+    }
+    if (strcmp(argv[10], "-") != 0) {
+        if (lab_read_psk(argv[10], &shared, &conf) != 0) {
+            return 2;
+        }
+        mbedtls_ssl_conf_psk_cb(&conf, on_psk, NULL);
     }
     mbedtls_ssl_conf_sni(&conf, on_sni, NULL);
     if ((ret = mbedtls_ssl_conf_own_cert(&conf, &hosts[0].crt, &hosts[0].key)) != 0 ||

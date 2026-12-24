@@ -44,7 +44,9 @@ def received(timeline, program):
 
 @each_version
 @pytest.mark.parametrize(
-    "choices", [{}, {"resume": "yes"}, {"broken": "expired"}, {"key": "rsa3072", "intermediates": "2"}], ids=str
+    "choices",
+    [{}, {"resume": "yes"}, {"broken": "expired"}, {"key": "rsa3072", "intermediates": "2"}, {"psk": "same"}],
+    ids=str,
 )
 def test_the_capture_holds_what_each_side_sent(tls, choices):
     before = time.time()

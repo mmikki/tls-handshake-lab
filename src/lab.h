@@ -37,6 +37,18 @@ int lab_set_version(mbedtls_ssl_config *conf, const char *version);
  * The lists must live as long as conf does, so they can be set once. */
 int lab_set_suites_and_groups(mbedtls_ssl_config *conf, const char *suites, const char *groups);
 
+/* A key that this side has beforehand, and the identity that it goes by. */
+#define LAB_MAX_IDENTITY 32
+typedef struct {
+    char identity[LAB_MAX_IDENTITY + 1];
+    unsigned char key[32];
+} lab_psk;
+
+/* Reads a file of one line, IDENTITY:KEY with the key in hexadecimal, records
+ * it, and has TLS 1.3 take nothing but such a key, with fresh ones besides.
+ * In TLS 1.2 the cipher suites say so. */
+int lab_read_psk(const char *path, lab_psk *psk, mbedtls_ssl_config *conf);
+
 /* "a,b" to a NULL-terminated list, which points into text. */
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1]);
 
