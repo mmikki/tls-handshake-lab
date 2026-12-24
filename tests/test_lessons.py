@@ -85,6 +85,10 @@ LESSONS = {
     ),
     "Connect again, for less": (WORKED | {CHECKED: "0"}, lambda t: len(answers(t)) == 2),
     "A ticket nobody can open": (WORKED, lambda t: len(answers(t)) == 2 and find(t, "lab.ticket_key", "server")),
+    "The server remembers": (
+        WORKED | {CHECKED: "0"},
+        lambda t: len(answers(t)) == 2 and find(t, "tls.session", "server")[-1]["result"] == "known",
+    ),
     "Who was that client again?": (
         WORKED | {CHECKED: "0"},
         lambda t: ["CN=device-1" in answer for answer in answers(t)] == [True, False],

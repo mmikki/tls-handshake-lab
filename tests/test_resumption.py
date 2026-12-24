@@ -4,6 +4,7 @@ import pytest
 from compare import facts
 from conftest import each_version, find, run
 from messages import messages
+from report import for_the_lab, sequence
 
 CERTIFICATES = {"Certificate", "CertificateVerify", "ServerKeyExchange", "CertificateRequest", "ClientKeyExchange"}
 
@@ -117,6 +118,77 @@ def test_the_comparison_counts_the_second_connection(tls, resume, checked):
     assert came["The outcome"] == "the client got its answer"
     trips = {"1.3": "1", "1.2": "1" if resume == "yes" else "2"}[tls]
     assert came["Round trips before the client's request"] == trips
+
+
+def test_a_session_that_the_server_remembers_spares_the_certificates():
+    """TLS 1.2's session ID: nothing is given to the client but a name for the session."""
+    directory, timeline = run(tls="1.2", resume="id")
+    first, second = connection(timeline, 1), connection(timeline, 2)
+    assert "NewSessionTicket" not in names(first) | names(second)
+    assert "Certificate" in names(first) and not CERTIFICATES & names(second)
+    hello, answer = fields(second, "client", "ClientHello"), fields(second, "server", "ServerHello")
+    given = fields(first, "server", "ServerHello")["session_id"]
+    assert len(given) == 64 and hello["session_id"] == answer["session_id"] == given
+    assert "session_ticket" not in hello["extensions"]
+    assert hello["session"] == given[:16] + "\u2026" and answer["resumed"] is True
+    assert "session" not in fields(first, "client", "ClientHello")
+    kept = [(e["id"], e["result"]) for e in find(timeline, "tls.session", "server")]
+    assert kept == [(given, "kept"), (given, "known")]
+    assert [e["with"] for e in find(timeline, "lab.reconnect", "client")] == ["session id"]
+    assert len(masters(timeline)) == 2 and len(set(masters(timeline))) == 1  # the same master secret
+    assert len(find(timeline, "app.answer", "client")) == 2
+    steps = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]
+    shown = [(s["label"], s["detail"]) for s in steps if s["kind"] == "note" and s["group"] == ""]
+    for step in (("keeps the session", given[:16] + "\u2026"), ("connects again", "with the session's ID"),
+                 ("a session by this ID?", "it remembers it")):  # fmt: skip
+        assert step in shown
+    text = " ".join(t for s in steps if s["kind"] == "arrow" and s["source"] == "server" for t in s["about"]["text"])
+    assert "takes the ticket" not in text and "The server remembers the session" in text
+
+
+def test_a_session_that_the_server_has_forgotten_costs_only_time():
+    _, timeline = run(tls="1.2", resume="id-lost")
+    second = connection(timeline, 2)
+    shown, given = fields(second, "client", "ClientHello"), fields(second, "server", "ServerHello")
+    assert given["resumed"] is False and given["session_id"] != shown["session_id"]
+    assert "Certificate" in names(second) and len(find(timeline, "lab.forgot", "server")) == 1
+    assert [e["result"] for e in find(timeline, "tls.session", "server")] == ["kept", "unknown", "kept"]
+    assert len(set(masters(timeline))) == 2 and len(find(timeline, "app.answer", "client")) == 2
+
+
+@pytest.mark.parametrize("resume", ["id", "id-lost"])
+def test_tls_1_3_has_no_session_ids(resume):
+    _, timeline = run(resume=resume)
+    second = connection(timeline, 2)
+    assert "Certificate" in names(second) and "NewSessionTicket" not in names(connection(timeline, 1))
+    assert "session" not in fields(second, "client", "ClientHello")
+    assert "resumed" not in fields(second, "server", "ServerHello")
+    assert not find(timeline, "tls.session", "server") and not find(timeline, "lab.forgot", "server")
+    assert [e["with"] for e in find(timeline, "lab.reconnect", "client")] == ["nothing"]
+    assert len(find(timeline, "app.answer", "client")) == 2
+
+
+@pytest.mark.parametrize(
+    "choices, known",
+    [({"client_auth": "required", "client_cert": "good"}, [True, True]), ({"psk": "same"}, [True, False])],
+    ids=["certificate", "key"],
+)
+def test_what_the_server_remembers_of_the_client(choices, known):
+    """Mbed TLS keeps the client's certificate with the session, and not the name of a pre-shared key."""
+    _, timeline = run(tls="1.2", resume="id", **choices)
+    assert ["device-1" in e["text"] for e in find(timeline, "app.answer", "client")] == known
+
+
+@each_version
+@pytest.mark.parametrize("resume", ["yes", "lost", "id", "id-lost"])
+def test_the_host_s_certificate_is_announced_only_if_it_is_sent(tls, resume):
+    directory, timeline = run(tls=tls, resume=resume)
+    steps = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]
+    said = [(s["detail"], " ".join(s["about"]["text"])) for s in steps if s["label"] == "SNI: api.example"]
+    sent = ["Certificate" in names(connection(timeline, number)) for number in (1, 2)]
+    assert sent == [True, resume == "lost" or resume == "id-lost" or (tls, resume) == ("1.3", "id")]
+    assert [detail == "certificate for api.example" for detail, _ in said] == sent
+    assert ["that is the one it will send" in text for _, text in said] == sent
 
 
 def test_a_retry_with_a_ticket_still_resumes():

@@ -1,11 +1,12 @@
 /* The lab's client: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|again PSK
+ *   lab-client HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK
  * The server's certificate must come from CA and be for NAME. CRT and KEY are
  * the client's own, for a server that asks. "-" is for none: no check at all
  * without a CA, no check of the name, no SNI, no certificate of its own.
- * With "again" it keeps the ticket that the server gives it, and shows it on
- * the second connection to resume the session. PSK is the file of a key that
+ * With "ticket" it keeps the ticket that the server gives it, and shows it on
+ * the second connection to resume the session. With "id" it takes no ticket,
+ * and shows the ID that a TLS 1.2 server gave the session. PSK is the file of a key that
  * it shares with the server, to use instead of certificates. */
 #include "lab.h"
 
@@ -18,9 +19,11 @@
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
-/* One connection, with the ticket in `session` if there is one. If `keep`, a
- * ticket that the server gives is put there. */
-static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_session *session, int resume, int keep)
+static int kept; /* is there a session to go on from? */
+
+/* One connection, which goes on from `session` if there is one. If `keep`, what
+ * a later one needs to go on from this one is put there. */
+static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_session *session, int keep)
 {
     mbedtls_net_context conn;
     mbedtls_ssl_context ssl;
@@ -29,7 +32,7 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
     int ret;
     if ((ret = mbedtls_ssl_setup(&ssl, conf)) != 0 ||
         (ret = mbedtls_ssl_set_hostname(&ssl, strcmp(argv[5], "-") != 0 ? argv[5] : NULL)) != 0 ||
-        (resume && (ret = mbedtls_ssl_set_session(&ssl, session)) != 0)) {
+        (kept && (ret = mbedtls_ssl_set_session(&ssl, session)) != 0)) {
         return lab_fail("setup", ret);
     }
     lab_observe_ssl(&ssl);
@@ -43,10 +46,12 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
         return 1;
     }
 
-    /* TLS 1.2's ticket comes in the handshake, and 1.3's after it. */
-    if (keep && mbedtls_ssl_get_version_number(&ssl) == MBEDTLS_SSL_VERSION_TLS1_2 &&
-        (ret = mbedtls_ssl_get_session(&ssl, session)) != 0) {
-        return lab_fail("ticket", ret);
+    /* TLS 1.2's ticket or ID comes in the handshake, and 1.3's ticket after it. */
+    if (keep && mbedtls_ssl_get_version_number(&ssl) == MBEDTLS_SSL_VERSION_TLS1_2) {
+        if ((ret = mbedtls_ssl_get_session(&ssl, session)) != 0) {
+            return lab_fail("session", ret);
+        }
+        kept = 1;
     }
     static const char request[] = "hello?";
     if ((ret = mbedtls_ssl_write(&ssl, (const unsigned char *)request, sizeof request - 1)) < 0) {
@@ -58,10 +63,11 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
         /* A TLS 1.3 server may send session tickets before its answer. */
         ret = mbedtls_ssl_read(&ssl, answer, sizeof answer - 1);
         if (keep && ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-            int kept = mbedtls_ssl_get_session(&ssl, session);
-            if (kept != 0) {
-                return lab_fail("ticket", kept);
+            int got = mbedtls_ssl_get_session(&ssl, session);
+            if (got != 0) {
+                return lab_fail("session", got);
             }
+            kept = 1;
         }
     } while (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET || ret == MBEDTLS_ERR_SSL_WANT_READ);
     if (ret <= 0) {
@@ -78,7 +84,7 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
 int main(int argc, char **argv)
 {
     if (argc != 14) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|again PSK\n", argv[0]);
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -136,13 +142,16 @@ int main(int argc, char **argv)
     lab_observe_conf(&conf, 4);
     mbedtls_ssl_session session;
     mbedtls_ssl_session_init(&session);
-    int again = strcmp(argv[12], "again") == 0;
-    if ((ret = hello(argv, &conf, &session, 0, again)) != 0) {
+    int again = strcmp(argv[12], "once") != 0, by_id = strcmp(argv[12], "id") == 0;
+    if (by_id) {
+        mbedtls_ssl_conf_session_tickets(&conf, MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+    }
+    if ((ret = hello(argv, &conf, &session, again)) != 0) {
         return ret;
     }
     if (again) {
-        lab_event("lab.reconnect", NULL);
-        if ((ret = hello(argv, &conf, &session, 1, 0)) != 0) {
+        lab_event("lab.reconnect", "with", !kept ? "nothing" : by_id ? "session id" : "ticket", NULL);
+        if ((ret = hello(argv, &conf, &session, 0)) != 0) {
             return ret;
         }
     }

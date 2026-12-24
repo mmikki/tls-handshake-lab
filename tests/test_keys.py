@@ -109,7 +109,7 @@ def test_tls_1_3_s_secrets_are_made_as_the_rfc_says(choices):
             assert client["ticket's secret"] == ticket
 
 
-@pytest.mark.parametrize("resume", ["", "yes"])
+@pytest.mark.parametrize("resume", ["", "yes", "id"])
 @pytest.mark.parametrize("cipher", list(HASHES))
 def test_tls_1_2_s_secrets_are_made_as_the_rfc_says(cipher, resume):
     _, timeline = run(tls="1.2", ciphers=cipher, resume=resume)
@@ -164,7 +164,7 @@ def test_wireshark_s_secrets_are_the_same(tls):
 
 
 @each_version
-@pytest.mark.parametrize("resume", ["", "yes", "lost"])
+@pytest.mark.parametrize("resume", ["", "yes", "lost", "id"])
 def test_the_diagram_shows_the_keys_and_on_request_the_secrets(tls, resume):
     directory, timeline = run(tls=tls, resume=resume)
     steps = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]

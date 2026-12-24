@@ -42,7 +42,7 @@ class Reader:
     def _connect(self) -> None:
         """A new connection: nothing of the one before is left."""
         self.connection += 1
-        self.offered: str | None = None  # the session id of a ClientHello that has a ticket
+        self.offered: str | None = None  # the session id of a ClientHello that asks to go on
         self.identities: list[str] = []  # what a TLS 1.3 ClientHello names, to go on from or to share a key by
         self.dump: tuple[float, str, int, bytes] | None = None  # a dump still being read
         self.writing = self.reading = DATA  # the content type of the encrypted record written or read
@@ -163,7 +163,7 @@ class Reader:
                 if taken is not None and taken != "the ticket":
                     fields["psk"] = taken
         elif name == "ClientHello":
-            self.offered = fields.get("session_id", "") if "ticket" in fields else None
+            self.offered = fields.get("session_id", "") if "ticket" in fields or "session" in fields else None
             self.identities = fields.get("identities", [])
             if self.retried:
                 fields["after_retry"] = True

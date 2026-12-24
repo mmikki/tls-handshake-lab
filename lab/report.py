@@ -29,8 +29,10 @@ except ImportError:
 PEER = {"client": "server", "server": "client"}
 # What the diagram shows beside a message. The rest is a click away.
 SHOWN = ("sni", "alpn", "versions", "version", "cipher_suite", "key_share", "signature_algorithm", "subjects",
-         "authorities", "psk", "ticket", "resumed", "alert_level", "undecoded")  # fmt: skip
+         "authorities", "psk", "ticket", "session", "resumed", "alert_level", "undecoded")  # fmt: skip
 
+
+WITH = {"ticket": "with the ticket", "session id": "with the session's ID", "nothing": "with nothing to go on from"}
 
 # The diagram's words for a handshake, in place of those for a device under test.
 WORDS = {
@@ -94,12 +96,18 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
             False,
         )
     if kind == "lab.reconnect" and e["program"] == "client":
-        return "connects again", "with the ticket", True
+        return "connects again", WITH[e["with"]], True
+    if kind == "lab.forgot":
+        return "forgets the sessions", "it was started again", True
+    if kind == "tls.session":
+        label = "keeps the session" if e["result"] == "kept" else "a session by this ID?"
+        found = {"kept": f"{e['id'][:16]}\u2026", "known": "it remembers it", "unknown": "it knows none"}
+        return label, found[e["result"]], True
     if kind == "lab.ticket_key":
         return "another key for tickets", "it can't open the old ones", True
     if kind == "tls.sni":
         good = bool(e["chosen"])
-        if good and e.get("by_key"):
+        if good and (e.get("by_key") or e.get("resumed")):  # it sends no certificate
             return f"SNI: {e['asked']}", "it answers as this host", good
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
     if kind == "lab.psk":
@@ -156,9 +164,10 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
             if found := same or alerts[-1:] or finished[-1:]:
                 event["message"] = found[0][2]["message"]
                 found[0][2][f"read_by_{program}"] = False
+    by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, program, event) in zip(told, steps, strict=True):
-        fields = {**m["fields"], **event, "by_key": by_key}
+        fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id}
         event["about"] = explain.message(event["message"], sender(m, program), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}
@@ -171,6 +180,8 @@ def story(timeline: list[dict], tls13: bool) -> list[tuple[float, str, dict]]:
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] == "tls.sni" and by_key:
             e = {**e, "by_key": True}
+        elif e["event"] == "tls.sni" and connection[e["program"]] in resumed:
+            e = {**e, "resumed": True}
         # The secrets are told with where they come from, by keys() below.
         if e["event"] not in ("mbedtls.debug", "tls.secret") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"

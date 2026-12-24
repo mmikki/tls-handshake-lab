@@ -23,6 +23,7 @@ SECTIONS = {
     (5077, "3.4"): "Interaction with TLS Session ID", (5077, "5.8"): "Identity Privacy, Anonymity, and Unlinkability",
     (8446, "4.2.11.2"): "PSK Binder", (4279, "2"): "PSK Key Exchange Algorithm", (4279, "7.3"): "Identity Privacy",
     (5489, "2"): "ECDHE_PSK Key Exchange Algorithm",
+    (5246, "7.3"): "Handshake Protocol Overview", (5246, "F.1.4"): "Resuming Sessions",
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
     (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
@@ -100,11 +101,34 @@ def client_hello(f: dict, tls13: bool) -> dict:
             "same client's."
         )
         rfc += [(8446, "2.2"), (8446, "C.4")] if tls13 else [(5077, "3.1"), (5077, "5.8")]
+    if "session" in f:
+        text += (
+            f"\n\nIt also shows the ID of the session before ({f['session']}), and so asks to go on from there. The ID says "
+            "nothing by itself: it only works if the server still remembers that session. The client offers all that a new "
+            "handshake needs too, in case it doesn't.\n\nThe server sent the ID in the clear, so anyone who saw both "
+            "connections knows that they are the same client's."
+        )
+        rfc += [(5246, "7.3")]
     text += "\n\nThis message isn't encrypted, so anyone on the path can read what it asks for."
     return about(text, *rfc, (6066, "3"), (7301, "3.2"))
 
 
 def resumed(f: dict, tls13: bool) -> dict:
+    if f.get("by_id"):
+        return about(
+            f"The server remembers the session, and takes it up again, with {f.get('version')} and {f.get('cipher_suite')}. The "
+            "sign of it is that it sends the client's own session ID back. It sends no certificate and signs nothing: only the "
+            "same server has the session's master secret, and the next messages show that it does.\n\n"
+            + (
+                "The pre-shared key isn't used again either."
+                if f.get("by_key")
+                else "So the client doesn't check a certificate now. It relies on the check it made, or left out, the first time."
+            )
+            + "\n\nThere is no new key exchange: both use the first connection's master secret again, so whoever learns it can "
+            "read both connections. A server keeps it in memory for that long, for each client, and several servers behind one "
+            "name must share it. With a ticket, the client keeps it instead.",
+            (5246, "7.3"), (5246, "F.1.4"),
+        )  # fmt: skip
     text = (
         f"The server takes the ticket: this connection goes on from the one before, with {f.get('version')} and "
         f"{f.get('cipher_suite')}. It sends no certificate and signs nothing. That it could open the ticket, which only it "
@@ -152,7 +176,11 @@ def server_hello(f: dict, tls13: bool) -> dict:
     text = f"The server chooses, from what the client offered: {f.get('version')} and {f.get('cipher_suite')}."
     if f.get("resumed") is False:
         text = (
-            "The server doesn't take the ticket, as it can't open it. That is no error: they "
+            (
+                "The server doesn't remember the session, so it gives a new ID. That is no error: they "
+                if f.get("by_id")
+                else "The server doesn't take the ticket, as it can't open it. That is no error: they "
+            )
             + (
                 "use the pre-shared key again instead"
                 if f.get("by_key")
@@ -172,6 +200,11 @@ def server_hello(f: dict, tls13: bool) -> dict:
             "and its own private one, each side now computes the same secret. Everything after this is encrypted.",
             (8446, "4.1.3"), (8446, "7.1"), *([(8446, "4.2.11")] if "psk" in f else []),
         )  # fmt: skip
+    if f.get("by_id"):
+        text += (
+            f"\n\nIt gives the session an ID, {f.get('session_id', '')[:16]}\u2026, by which it will remember it. The client can "
+            "show it later to go on from here."
+        )
     if "alpn" in f:
         text += (
             f"\n\nIt also answers ALPN: they will speak {f['alpn']}. In TLS 1.2 this is visible to anyone on the path."
@@ -467,10 +500,35 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
     from, a certificate or a key, if this one goes on from another."""
     kind = e["event"]
     if kind == "lab.reconnect":
+        text = "The first connection is closed. The client opens another one"
+        if e.get("with") == "nothing":
+            return about(
+                f"{text}, and has nothing to go on from. TLS 1.3 has no session IDs any more: only a ticket can do that, and this "
+                "server gives none. So they do the whole handshake again.\n\nA hello still has a field for the ID. In TLS 1.3 it is "
+                "only there so that the handshake looks like TLS 1.2 to network equipment.", (8446, "2.2"), (8446, "D.4"),
+            )  # fmt: skip
+        if e.get("with") == "session id":
+            return about(
+                f"{text}, and has the ID of the first one's session, with its master secret. The server keeps the same.",
+                (5246, "7.3"),
+            )
+        if e.get("with") == "ticket":
+            return about(f"{text}, and has the ticket from the first.", (8446, "2.2") if tls13 else (5077, "3.1"))
+        return about(f"{text}.")
+    if kind == "lab.forgot":
         return about(
-            "The first connection is closed. The client opens another one, and has the ticket from the first.",
-            (8446, "2.2") if tls13 else (5077, "3.1"),
+            "The server no longer has the sessions that it remembered. It happens when a server is started again, when its "
+            "memory for them is full or their time is up, or when another one behind the same name gets the connection.",
+            (5246, "F.1.4"),
         )
+    if kind == "tls.session":
+        text = {
+            "kept": "The server keeps this session in its memory, by its ID: the master secret, the cipher suite, and the client's "
+            "certificate if it showed one. That is a secret that must be kept safe, and thrown away in time.",
+            "known": "The client shows the ID of an earlier session, and the server remembers it. So they can go on from there.",
+            "unknown": "The client shows the ID of an earlier session, and the server remembers none by it. So they start over.",
+        }[e["result"]]
+        return about(text, (5246, "7.3"), (5246, "F.1.4"))
     if kind == "lab.ticket_key":
         return about(
             "The server now seals its tickets with another key, and can't open the ones it gave before. It happens when a "
@@ -519,6 +577,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             f"The client asked for {e['asked']}, which is one of the server's hosts, so the server answers as that one. It has "
             "a certificate for it too, but with a pre-shared key it sends none.", (6066, "3"),
         )  # fmt: skip
+    if kind == "tls.sni" and e["chosen"] and e.get("resumed"):
+        return about(
+            f"The client asked for {e['asked']}, which is one of the server's hosts, so the server answers as that one. It has "
+            "a certificate for it, but sends it only in a whole handshake. This connection goes on from the one before, so "
+            "it isn't sent.", (6066, "3"),
+        )  # fmt: skip
     if kind == "tls.sni":
         text = (
             f"The client asked for {e['asked']}, and the server has a certificate for it: that is the one it will send."
@@ -555,11 +619,12 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             return about(text, (8446, "4.4.2.4"))
         if forgotten == "key" and e["program"] == "server":
             text += (
-                "\n\nOn the first connection the server looked up the client's key by its name. A ticket spares that, but it "
-                "doesn't hold the name. So the program no longer knows which client this is, only that it is one it gave a "
-                "ticket to. A server that needs the name must keep it with the ticket."
+                "\n\nOn the first connection the server looked up the client's key by its name. Going on from there "
+                "spares that, but neither a ticket nor what the server remembers of a session holds the name. So the program no "
+                "longer knows which client this is, only that it is the same one. A server that needs the name must keep it "
+                "itself."
             )
-            return about(text, *([(8446, "2.2"), (8446, "4.6.1")] if tls13 else [(5077, "3.1")]))
+            return about(text, *([(8446, "2.2"), (8446, "4.6.1")] if tls13 else [(5246, "F.1.4")]))
         if tls13 and forgotten and e["program"] == "server":
             text += (
                 "\n\nOn the first connection the server asked who the client was. It doesn't ask again, and Mbed TLS 4.1.2 "
@@ -664,7 +729,8 @@ def derived(e: dict, tls13: bool, resumed: bool, by_key: bool) -> dict:
         )  # fmt: skip
     if resumed:
         return about(
-            "The first connection's master secret, used again: the client kept it, and the server has it from the ticket. "
+            "The first connection's master secret, used again: the client kept it, and the server remembered it, or has it from "
+            "the ticket. "
             "So whoever learns it can read both connections.", (5246, "8.1"), (5077, "3.1"),
         )  # fmt: skip
     if by_key:

@@ -24,6 +24,7 @@ hexadecimal.
 | `tls.state` | `left`, `entered` | A step of the handshake moved Mbed TLS from one state to another. Both are numbers, those of `mbedtls_ssl_states` in Mbed TLS's `ssl.h` |
 | `tls.sni` | `asked`, `chosen` | The server read the name that the client asks for, and chose a host's certificate. `chosen` is empty if it has none. After a HelloRetryRequest it comes twice, and without SNI not at all |
 | `tls.psk` | `identity`, `result` | The server looked for the pre-shared key that the client says it has. `result` is `known` or `unknown`. After a HelloRetryRequest it comes twice, and with a ticket that the server takes not at all |
+| `tls.session` | `id`, `result` | The server's memory of TLS 1.2's sessions: it was `kept`, or the client showed an ID that is `known` or `unknown`. Only if the server remembers sessions instead of giving tickets |
 | `tls.secret` | `name`, `client_random`, `secret` | A secret was derived. `name` is as in Wireshark's key log, such as `SERVER_HANDSHAKE_TRAFFIC_SECRET`; `CLIENT_RANDOM` is TLS 1.2's master secret |
 | `tls.connected` | `version`, `cipher_suite`, `alpn` | This side has finished its handshake. `alpn` is empty if no protocol was agreed |
 
@@ -53,7 +54,8 @@ wrong; `problems` is the same in words.
 |---|---|---|
 | `lab.listening` | `port` | The server is ready for the client |
 | `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by |
-| `lab.reconnect` | | This side goes on to the second connection |
+| `lab.forgot` | | The server has emptied its memory of TLS 1.2's sessions |
+| `lab.reconnect` | `with` | This side goes on to the second connection. The client says what it has to go on from: `ticket`, `session id` or `nothing`. The server's has no field |
 | `lab.ticket_key` | | The server has replaced the key of its tickets, and can't open the old ones |
 | `lab.failed` | `what`, `code`, `error` | This side gave up: at what, with Mbed TLS's error code, and that error in words |
 | `lab.timeout` | `seconds` | The lab stopped this program, which was still running after that many seconds, a number. Recorded by `lab/run.py`, not by the program |
