@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+[docs/maintaining.md](docs/maintaining.md) says what a version number promises.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-24
+
+The first release: run real TLS handshakes, and read what each step does.
+
+- **Real handshakes** in TLS 1.3 and 1.2, between a client and a server on
+  Mbed TLS 4.1.2, each in a container of its own. They need Linux, Podman and
+  Python 3, and after the first start no internet.
+- **A sequence diagram of each run:** the messages with their fields and bytes,
+  and if wanted the choices and what they were made from, each check of the
+  certificates, the key schedule, the TLS records and the library's own states.
+  Each step is explained, with links to the RFCs, and an alert says what caused
+  it.
+- **Lessons** to start from, and setups of your own: host names, protocols,
+  versions, ciphers, groups, client certificates, resumption by ticket or
+  session ID, and pre-shared keys. The page warns of choices that don't fit
+  together. A setup can be saved, shared and run again.
+- **Certificates of your own,** with their names, dates, keys and usages, and
+  mistakes to try: expired, for another name, badly signed, and more.
+- **Two runs side by side,** with what differs.
+- **Files of each run:** its events as JSON, in version 1 of their format, its
+  certificates and keys, and a capture that Wireshark decrypts at once.

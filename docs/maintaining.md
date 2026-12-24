@@ -1,0 +1,36 @@
+# Maintaining the lab
+
+## Checks
+
+`scripts/check.sh` runs what a pull request must pass: the style, every test,
+and that the patches change nothing in Mbed TLS but the events. It takes about
+ten minutes. The tests need Python's `cryptography` on the host; the lab doesn't.
+
+## Versions
+
+Each release is a git tag, `vX.Y.Z`. Before 1.0, a new Y can change anything
+below, and [the changelog](../CHANGELOG.md) lists each such change under
+"Breaking". A new Z only fixes.
+
+- **The setup files** (`setup.json`): one saved by an older release still loads.
+- **The events** (`events.jsonl`): their format has a number of its own, and
+  [events.md](events.md) says when it goes up.
+- **The options** of `lab/run.py`, `lab/web.py` and `scripts/start.sh`.
+
+What the page looks like and says isn't promised.
+
+## Making a release
+
+1. In a pull request, move the changelog's "Unreleased" entries under the new
+   version and today's date. Say in its description which tag it is for.
+2. Try the lab from a fresh clone, by the README alone.
+3. The owner's approval of that pull request is the go-ahead. Once it is merged
+   and CI has passed on `main`:
+
+   ```sh
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "tls-handshake-lab X.Y.Z" && git push origin vX.Y.Z
+   gh release create vX.Y.Z --title "X.Y.Z" --notes "<the changelog entry>"
+   ```
+
+Moving to another release of Mbed TLS has [a guide of its own](moving-mbedtls.md).
