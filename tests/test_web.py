@@ -10,6 +10,8 @@ import urllib.parse
 import pytest
 import web
 
+WARNINGS = ("host", "name", "alpn", "ciphers", "groups", "curve", "client", "issuer", "client-curve")
+
 
 @pytest.fixture(scope="module")
 def lab():
@@ -40,6 +42,11 @@ def ask(lab, method, path, body=None, **headers):
 
 
 def start(lab, setup, **headers):
+    """Asks for a run, as a page that has shown every warning does."""
+    return submit(lab, {"warned": ",".join(WARNINGS)} | setup, **headers)
+
+
+def submit(lab, setup, **headers):
     headers = {"Origin": f"http://127.0.0.1:{lab.server_port}", **headers}
     return ask(lab, "POST", "/run", urllib.parse.urlencode(setup), **headers)
 
@@ -254,3 +261,61 @@ def test_a_run_s_capture_can_be_saved(lab):
     connection.close()
     kept.unlink()  # as in a run of an older version of the lab
     assert ask(lab, "GET", link)[0].status == 404 and "Wireshark" not in ask(lab, "GET", where)[1]
+
+
+def warned(text):
+    """The warnings on a page, and what its form then says it has shown."""
+    box = re.search(r'<section class="warned".*?</section>', text, re.DOTALL)
+    if box is None:
+        return [], None
+    reasons = [html.unescape(why) for why in re.findall(r"<li>(.*?)</li>", box[0])]
+    return reasons, re.search(r'name="warned" value="([^"]*)"', box[0])[1]
+
+
+def test_a_setup_that_cannot_work_is_run_once_the_page_has_said_so(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(web, "run", lambda *a: asked.append(a) or (None, []))
+    setup = web.DEFAULTS | {"ciphers": "aes128", "server_ciphers": "chacha20"}
+    answer, _ = submit(lab, setup)
+    where, _, fragment = answer.headers["Location"].partition("#")
+    assert answer.status == 303 and not asked
+    _, text = ask(lab, "GET", where)
+    assert re.findall(r'<option value="([^"]*)" selected>', text) == [setup[name] for name in web.CHOICES]
+    (reason,), shown = warned(text)
+    assert f'id="{fragment}"' in text and "No cipher in common" in reason and "AES-128-GCM" in reason
+    submit(lab, setup | {"warned": shown})
+    assert [a[0] for a in asked] == [setup]
+    # Another change since, which the page hasn't warned about.
+    answer, _ = submit(lab, setup | {"alpn": "hello/9", "warned": shown})
+    assert len(warned(ask(lab, "GET", answer.headers["Location"].partition("#")[0])[1])[0]) == 2 and len(asked) == 1
+
+
+def test_a_setup_that_works_runs_without_a_warning(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(web, "run", lambda *a: asked.append(a) or (None, []))
+    assert warned(ask(lab, "GET", "/")[1]) == ([], None)
+    submit(lab, web.DEFAULTS)
+    submit(lab, web.DEFAULTS | {"broken": "expired"})  # the choice itself says that it fails
+    assert len(asked) == 2
+
+
+def test_side_by_side_warns_of_what_fails_in_either_version(lab, monkeypatch):
+    """The setup is in TLS 1.3, where it works, and it fails in 1.2."""
+    asked = []
+    monkeypatch.setattr(web, "run", lambda *a: asked.append(a) or (None, []))
+    ident = start_fake_run(monkeypatch)
+    setup = web.DEFAULTS | {"key": "p384", "groups": "secp256r1"}
+    assert warned(ask(lab, "GET", "/" + web.query(setup))[1])[0] == []
+    answer, _ = submit(lab, setup | {"both": "tls"})
+    (reason,), shown = warned(ask(lab, "GET", answer.headers["Location"].partition("#")[0])[1])
+    assert "In TLS 1.2" in reason and not asked
+    submit(lab, setup | {"both": "tls", "warned": shown})
+    assert [a[0]["tls"] for a in asked] == ["1.2", "1.3"]
+    # The run to compare with is still there after a warning.
+    answer, _ = submit(lab, setup | {"tls": "1.2", "against": ident})
+    assert f"against={ident}" in answer.headers["Location"]
+
+
+def start_fake_run(monkeypatch):
+    monkeypatch.setattr(web, "has_run", lambda ident: True)
+    return "20260101-000000-00000000"

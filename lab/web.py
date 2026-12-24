@@ -1,6 +1,7 @@
 """The web application: set up a client and a server on a page, run the
 handshake, and read its explained diagram (CFG-1, CFG-6, VIS-8). Two runs
-can be shown side by side (VIS-6).
+can be shown side by side (VIS-6). A setup that can't work is run only once
+the page has said so (CFG-8).
 
     python3 lab/web.py                  # http://localhost:8600
     python3 lab/web.py --port 9000
@@ -25,6 +26,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from compare import differences
+from forecast import conflicts
 from run import RUNS, run
 from scenario import (
     BOTH,
@@ -73,6 +75,8 @@ button { margin-top: 20px; padding: 10px 22px; font: inherit; font-weight: 600; 
 button.second { color: var(--accent); background: transparent; border: 1px solid var(--accent); }
 form.open { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line); } form.open label { margin-bottom: 6px; }
 :focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+.warned { margin-top: 20px; padding: 12px 14px; background: var(--warn-tint); border-left: 4px solid var(--warn); }
+.warned h2 { margin: 0; } .warned p, .warned ul { margin: 6px 0 0; }
 .keys { margin-top: 28px; padding: 10px 14px; background: var(--warn-tint); border-left: 4px solid var(--warn); }
 pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); padding: 12px; }
 .report { display: flex; flex-direction: column; height: 100vh; }
@@ -91,8 +95,31 @@ a { color: var(--accent); }
 """
 
 
-def query(setup: dict[str, str], against: str = "") -> str:
-    return "?" + urllib.parse.urlencode(setup | ({"against": against} if against else {}))
+def query(setup: dict[str, str], against: str = "", both: bool = False) -> str:
+    more = ({"against": against} if against else {}) | ({"both": "tls"} if both else {})
+    return "?" + urllib.parse.urlencode(setup | more)
+
+
+def versions(setup: dict[str, str], both: bool) -> list[dict[str, str]]:
+    """The setups to run: this one, or it in both versions of TLS."""
+    return [setup | {"tls": version} for version in ("1.2", "1.3")] if both else [setup]
+
+
+def foreseen(setup: dict[str, str], both: bool) -> dict[str, str]:
+    """Why a run of it will fail, in any of its versions."""
+    return {name: why for each in versions(setup, both) for name, why in conflicts(each).items()}
+
+
+def warning(problems: dict[str, str]) -> str:
+    """What the page says of them, and which ones it said, for the form."""
+    if not problems:
+        return ""
+    reasons = "".join(f"<li>{html.escape(why)}</li>" for why in problems.values())
+    return (
+        f'<section class="warned" id="warned" aria-labelledby="warned-title"><h2 id="warned-title">This setup can\'t work</h2>'
+        f"<ul>{reasons}</ul><p>Change it above, or run it anyway to see where the handshake fails, and how.</p>"
+        f'<input type="hidden" name="warned" value="{",".join(problems)}"></section>'
+    )
 
 
 def page(title: str, body: str, kind: str = "") -> str:
@@ -115,7 +142,7 @@ def field(name: str, choice: Choice, chosen: str) -> str:
     )
 
 
-def setup_page(setup: dict[str, str], against: str = "") -> str:
+def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) -> str:
     presets, kept, beside = "", "", ""
     both = '<button class="second" name="both" value="tls">Run it in TLS 1.2 and 1.3, side by side</button>'
     if against:
@@ -146,7 +173,7 @@ def setup_page(setup: dict[str, str], against: str = "") -> str:
 <fieldset><legend>Server</legend>{fields(SERVER)}</fieldset></div>
 <fieldset class="both"><legend>Certificates</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
-<button>Run the handshake</button> {both}
+{warning(foreseen(setup, in_both))}<button>Run the handshake</button> {both}
 <small>It takes a few seconds: two containers start, talk and are removed.</small></form>
 <form class="open" method="post" action="/open" enctype="multipart/form-data">
 <label for="file">Or open a setup you saved</label><input type="file" id="file" name="file" accept=".json" required>
@@ -219,17 +246,18 @@ def has_run(ident: str) -> bool:
     )
 
 
-def read_form(text: str) -> tuple[dict[str, str], str, bool]:
+def read_form(text: str) -> tuple[dict[str, str], str, bool, set[str]]:
     """The setup in a query or a form, where the choices left out are the
-    defaults; the run to compare it with, or ""; and whether to run it in both
-    versions of TLS."""
-    given = dict(urllib.parse.parse_qsl(text, keep_blank_values=True, max_num_fields=len(CHOICES) + 2))
+    defaults; the run to compare it with, or ""; whether to run it in both
+    versions of TLS; and the warnings that the page has shown."""
+    given = dict(urllib.parse.parse_qsl(text, keep_blank_values=True, max_num_fields=len(CHOICES) + 3))
     against, both = given.pop("against", ""), given.pop("both", "")
+    warned = set(given.pop("warned", "").split(","))
     if against and not has_run(against):
         raise ValueError("The run to compare with isn't there any more.")
     if both not in ("", "tls"):
         raise ValueError("The lab can't run that side by side.")
-    return checked(given), against, bool(both)
+    return checked(given), against, bool(both), warned
 
 
 def read_setup(text: str) -> dict[str, str]:
@@ -298,20 +326,20 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/style.css":
             return self.reply(200, STYLE, "text/css")
         try:
-            setup, against, _ = read_form(url.query)
+            setup, against, both, _ = read_form(url.query)
         except ValueError as e:
             return self.reply(400, error_page("This can't be set up", str(e)))
         try:
-            return self.show(url.path, setup, against)
+            return self.show(url.path, setup, against, both)
         except ValueError as e:  # a setup that this version of the lab doesn't have
             return self.reply(400, error_page("This run can't be shown", str(e)))
 
-    def show(self, path: str, setup: dict[str, str], against: str) -> None:
+    def show(self, path: str, setup: dict[str, str], against: str, both: bool) -> None:
         parts = path.strip("/").split("/")
         if path == "/setup.json":
             return self.reply(200, dump(setup), "application/json", save_as="tls-handshake-setup.json")
         if path == "/":
-            return self.reply(200, setup_page(setup, against))
+            return self.reply(200, setup_page(setup, against, both))
         if parts[0] == "runs" and len(parts) in (2, 3) and has_run(parts[1]):
             directory = RUNS / parts[1]
             if len(parts) == 2:
@@ -341,14 +369,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/open":
                 setup = load(uploaded(self.headers.get("Content-Type", ""), body))
                 return self.reply(303, "", location="/" + query(setup))
-            setup, against, both = read_form(body.decode("ascii"))
+            setup, against, both, warned = read_form(body.decode("ascii"))
         except ValueError as e:
             return self.reply(400, error_page("This can't be set up", str(e)))
-        setups = [setup | {"tls": version} for version in ("1.2", "1.3")] if both else [setup]
+        if foreseen(setup, both).keys() - warned:  # the page hasn't said it yet, so it does, and then asks again
+            return self.reply(303, "", location=f"/{query(setup, against, both)}#warned")
         done = [against] if against and not both else []
         try:
             with self.server.one_run:
-                runs = [run(each) for each in setups]
+                runs = [run(each) for each in versions(setup, both)]
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             self.log_error("the run failed: %r", e)
             return self.reply(500, error_page("The run failed", "The lab couldn't run the handshake.", str(e)))
