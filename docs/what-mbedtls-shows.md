@@ -24,7 +24,7 @@ certificate's chain was refused.
 | TLS-4 messages | Every message's bytes in plaintext, both directions, from the dumps made before encryption and after decryption | The fields must be decoded from the bytes, by the lab |
 | TLS-5 decisions | What was chosen: version, cipher suite, group and signature algorithm in the debug output, SNI in our callback, ALPN from the API. What it was chosen from: the ClientHello, and the lists in Mbed TLS's settings (`tls.settings`) | The reason a candidate was passed over is given for some choices only. The lab tells the rule instead |
 | TLS-6 certificate checks | The chain, and each certificate's result with its flags | **Which check failed, when the flag is "not trusted"** (below) |
-| TLS-7 alerts | Each alert sent and received, with level and number, and the error that led to it | The link from the check to the alert is the order of events, not a field |
+| TLS-7 alerts | Each alert sent and received, with level and number, and the error that led to it | The link from the check to the alert, which is only in the order of the events. The lab finds it, by Mbed TLS's rules for which alert to send (`lab/causes.py`) |
 | TLS-8 key schedule | The early, handshake and master secrets, the traffic secrets, the keys and the IVs, all dumped. The four traffic secrets, or TLS 1.2's master secret, also come from the key export callback | The labels aren't printed; the RFCs fix them |
 | TLS-9 records | Each record's type, length and bytes, and when each side switches keys | Nothing |
 

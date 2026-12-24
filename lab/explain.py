@@ -343,6 +343,10 @@ ALERTS = {
 
 def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
     text = ALERTS.get(name, f"One side tells the other of a problem: {name}.").replace("{sender}", sender)
+    if f.get("cause"):
+        text += f"\n\nWhat caused it here: {f['cause']}."
+    elif "from" in f and f.get("alert_level") == "fatal":
+        text += f"\n\nThis name is all that the alert says. What caused it, only the {sender} knows."
     if f.get("read_by_server") is False:
         text += (
             "\n\nThe server never learns this. The client sent the alert in the clear, though the server already expects "
