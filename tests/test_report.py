@@ -66,6 +66,7 @@ def test_a_run_that_said_nothing_still_has_a_report(tmp_path):
 
 
 STORY = (
+    "cert.check",
     "cert.issuer",
     "cert.checked",
     "cert.unfit",

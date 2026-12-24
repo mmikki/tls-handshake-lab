@@ -28,6 +28,7 @@ SECTIONS = {
     (5246, "7.3"): "Handshake Protocol Overview", (5246, "F.1.4"): "Resuming Sessions",
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
     (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage",
+    (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
 }  # fmt: skip
@@ -498,6 +499,59 @@ def certificate_issuer(e: dict) -> dict:
     )  # fmt: skip
 
 
+def certificate_check(e: dict) -> dict:
+    """One check of one certificate, which Mbed TLS made."""
+    checker, good = e["program"], e["result"] == "good"
+    peer = "server" if checker == "client" else "client"
+    what, says, wanted = e["subject"], e["found"], e["wanted"]
+    if e["check"] == "dates":
+        return about(
+            f"Each certificate says when it is valid. For {what} that is from {says} (UTC), and the {checker}'s clock says "
+            f"{wanted}. "
+            + {"good": "So it is valid now.", "expired": "So its time is over."}.get(e["result"], "So its time is still to come.")
+            + "\n\nThe limit is there because a key can leak, and a CA's word shouldn't last for ever. The check is only as good as "
+            "the clock: a device that has lost the time refuses good certificates, or takes old ones.",
+            (5280, "4.1.2.5"), (5280, "6.1.3"),
+        )  # fmt: skip
+    if e["check"] == "name":
+        return about(
+            f"The client wants {wanted}, and the certificate is for {says or 'no host'}. "
+            + (
+                "So it is the right one."
+                if good
+                else "So it belongs to someone else, whoever issued it."
+            )
+            + "\n\nThe names are in its extension for alternative names (subjectAltName). One that starts with *. stands for any "
+            "name with one more part. Without this check, anyone with a good certificate for a host of their own could pose as "
+            "this one.",
+            (9525, "6"), (5280, "4.2.1.6"),
+        )  # fmt: skip
+    if e["check"] == "use":
+        limits = (
+            "It says nothing of its use, so it is good for any."
+            if says == "anything"
+            else f"The certificate says that it is for {says}, in its extended key usage."
+        )
+        return about(
+            f"The {checker} looks whether the {peer}'s certificate is meant for {wanted}. {limits} "
+            + ("So it fits." if good else "So it doesn't fit, though a CA may well have issued it."),
+            (5280, "4.2.1.12"),
+        )
+    if e["check"] == "curve":
+        return about(
+            f"In TLS 1.2 a side's groups are for the certificate's key too. This key is on {says}, which is "
+            f"{'one' if good else 'not one'} of the {checker}'s groups.",
+            (8422, "5.3" if peer == "server" else "5.6"),
+        )
+    return about(
+        f"{what} is {says}. The {checker} takes only what nobody can break in practice: {wanted}. "
+        + ("So it is strong enough." if good else "So it is too weak, or its issuer's key is.")
+        + "\n\nA certificate signed with a broken hash such as SHA-1 could be a forgery that has the same hash as a real one. A "
+        "root that is trusted already isn't checked for this, as nobody relies on its signature.",
+        (9325, "4.5"), (5280, "6.1.3"),
+    )  # fmt: skip
+
+
 def certificate_checked(e: dict) -> dict:
     flags, checker = e["flags"], e["program"]
     peer = "server" if checker == "client" else "client"
@@ -588,6 +642,8 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
         )
     if kind == "cert.issuer":
         return certificate_issuer(e)
+    if kind == "cert.check":
+        return certificate_check(e)
     if kind == "cert.checked":
         return certificate_checked(e)
     if kind == "cert.unfit" and e["flags"] & BAD_KEY:

@@ -92,6 +92,11 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   Mbed TLS's server sends alert 41, `no_certificate`, which RFC 8446 (6.2)
   says must not be sent; `certificate_required` is meant for this. In TLS
   1.2 it closes the connection without an alert.
+- **Each check of a certificate needs no patch.** The verification callback
+  gives each parsed certificate with its flags, so the lab reports its dates,
+  names and strength from there (`cert.check`). Mbed TLS makes all the checks
+  even when one has failed. The times are those of the callback, just after the
+  checks themselves.
 - **What a certificate is for is checked after the callback,** so a client's
   certificate for servers only passes the reported checks and is refused
   afterwards. The lab reads that result from the session (`cert.unfit`).
