@@ -143,6 +143,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         if good and (e.get("by_key") or e.get("resumed")):  # it sends no certificate
             return f"SNI: {e['asked']}", "it answers as this host", good
         return f"SNI: {e['asked']}", f"certificate for {e['chosen']}" if good else "no certificate for it", good
+    if kind == "tls.no_alpn":
+        return "no protocol named", "it takes no client without ALPN", False
     if kind == "lab.psk":
         return f"has a key for {e['identity']}", f"{e['key'][:16]}\u2026", True
     if kind == "tls.choice":
@@ -197,11 +199,12 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
         steps[received][2]["message"] = steps[sent][2]["message"]
         steps[sent][2][f"read_by_{told[received]['program']}"] = False
     hosts = next((e["hosts"] for e in timeline if e["event"] == "lab.listening"), "")
+    refused = any(e["event"] == "tls.no_alpn" for e in timeline)  # a client without ALPN
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, program, event) in zip(told, steps, strict=True):
         fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
-                  "no_version": tls is None, "hosts": hosts}  # fmt: skip
+                  "no_version": tls is None, "hosts": hosts, "refused": refused}  # fmt: skip
         event["about"] = explain.message(event["message"], sender(m, program), fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
     resumed = {m["connection"] for m in told if m["message"] == "ServerHello" and m["fields"].get("resumed")}

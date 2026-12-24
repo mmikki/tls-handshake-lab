@@ -72,6 +72,8 @@ EXTENSIONS = {
     45: "psk_key_exchange_modes", 47: "certificate_authorities", 49: "post_handshake_auth", 51: "key_share",
     0xFF01: "renegotiation_info",
 }  # fmt: skip
+POINT_FORMATS = {0: "uncompressed", 1: "ansiX962_compressed_prime", 2: "ansiX962_compressed_char2"}
+PSK_MODES = {0: "psk_ke", 1: "psk_dhe_ke"}
 # A ServerHello with this random is a HelloRetryRequest (RFC 8446, 4.1.3).
 DOWNGRADE = b"DOWNGRD"  # how a server's random ends if it took less than it can do (RFC 8446, 4.1.3)
 RETRY = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
@@ -135,12 +137,14 @@ def extensions(data: Bytes, sender: str) -> dict:
                 name(VERSIONS, v) for v in versions
             )
         elif kind == 51:
-            shares, groups = body.part(2) if sender == "ClientHello" else body, []
+            shares, groups, keys = body.part(2) if sender == "ClientHello" else body, [], []
             while shares:
                 groups.append(name(GROUPS, shares.number(2)))
                 if sender != "HelloRetryRequest":
-                    shares.part(2)
+                    keys.append(shares.part(2).data.hex())
             fields["key_share"] = ", ".join(groups)
+            if keys:
+                fields["public_key"] = ", ".join(keys)
         elif kind == 41 and sender == "ClientHello":  # TLS 1.3's tickets, and keys from beforehand
             identities, fields["identities"] = body.part(2), []
             while identities:
@@ -151,6 +155,9 @@ def extensions(data: Bytes, sender: str) -> dict:
                 else:
                     fields["psk"] = identity.decode("ascii", "replace")
                     fields["identities"].append(fields["psk"])
+            binders, fields["binders"] = body.part(2), []
+            while binders:
+                fields["binders"].append(binders.part(1).data.hex())
         elif kind == 41:
             fields["selected_identity"] = body.number(2)
         elif kind == 35 and body:  # TLS 1.2's; an empty one says that the sender knows tickets
@@ -159,6 +166,12 @@ def extensions(data: Bytes, sender: str) -> dict:
             fields["groups"] = [name(GROUPS, g) for g in body.part(2).numbers()]
         elif kind == 47:
             fields["authorities"] = common_names(body.part(2))
+        elif kind == 11:
+            fields["point_formats"] = [POINT_FORMATS.get(f, str(f)) for f in body.part(1).data]
+        elif kind == 45:
+            fields["psk_modes"] = [PSK_MODES.get(m, str(m)) for m in body.part(1).data]
+        elif kind == 0xFF01:  # empty in a first handshake, which is all that the lab makes
+            fields["renegotiation"] = body.part(1).data.hex() or "no handshake before"
         elif kind == 13:
             fields["signature_algorithms"] = [name(SIGNATURES, s) for s in body.part(2).numbers()]
     return fields

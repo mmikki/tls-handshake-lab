@@ -13,6 +13,7 @@ RUNS = (  # between them, every event but lab.text, a program's plain output, an
     {"checks": "nothing"},
     {"client_auth": "required", "client_cert": "wrong-usage"},
     {"psk": "same"},
+    {"alpn": "none", "no_alpn": "refuse"},
     {"tls": "1.2", "resume": "id-lost"},
 )
 

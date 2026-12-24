@@ -29,6 +29,8 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
         found["alpn"] = (
             f"No protocol in common: the client offers {listed(offered)}, and the server speaks {listed(spoken)}."
         )
+    if setup["alpn"] == NO_ALPN and setup["no_alpn"]:
+        found["no-alpn"] = "The client offers no protocol, and the server refuses a client that names none."
     ciphers, taken = setup["ciphers"], setup["server_ciphers"]
     common = set(ciphers and [ciphers] or SUITES) & set(taken and [taken] or SUITES)
     if not common:

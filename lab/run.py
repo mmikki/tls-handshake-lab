@@ -49,7 +49,8 @@ EARLY = 0.3
 
 
 def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
-    return ["podman", "run", "--init", "--timeout", str(TIMEOUT), "--name", name,
+    # Never pulled: a run needs no network (QUA-2), and uses only the image that was built here.
+    return ["podman", "run", "--pull", "never", "--init", "--timeout", str(TIMEOUT), "--name", name,
             "--network", network, "--cap-drop", "all",
             "--security-opt", "no-new-privileges", "--read-only", "--volume", f"{certs}:/certs:ro,Z",
             IMAGE, *command]  # fmt: skip
@@ -149,6 +150,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     {"": "none", "yes": "keep", "lost": "lose", "id": "remember", "id-lost": "forget"}[setup["resume"]],
                     "ignore" if setup["broken"] == "wrong-usage-sent" else "mind",
                     "/certs/server.psk" if setup["psk"] else "-",
+                    setup["no_alpn"] or "take",
                     *hosts,
                 ),
                 stderr=server_log,

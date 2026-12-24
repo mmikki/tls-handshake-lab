@@ -29,7 +29,7 @@ SECTIONS = {
     (5246, "7.3"): "Handshake Protocol Overview", (5246, "F.1.4"): "Resuming Sessions",
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
     (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage",
-    (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length",
+    (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length", (9325, "3.8"): "Application-Layer Protocol Negotiation (ALPN)",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
 }  # fmt: skip
@@ -89,7 +89,11 @@ def client_hello(f: dict, tls13: bool) -> dict:
     else:
         text += (
             "\n\nThere is no ALPN in it, so the two agree on no application protocol. Each must already know what the other "
-            "speaks: this server falls back to hello/1."
+            + (
+                "speaks, and this server refuses to guess."
+                if f.get("refused")
+                else "speaks: this server falls back to hello/1."
+            )
         )
     if tls13:
         text += (
@@ -385,6 +389,12 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
             "from them, so each side made its own, and the server can't open the client's first encrypted message."
         )
         return about(text, (5246, "7.2.2"), (4279, "2"))
+    if name == "no_application_protocol" and f.get("refused"):
+        text = (
+            "The client named no application protocol, and this server demands one. RFC 7301 has this alert for a client that "
+            "names only others. For one that names none it has no rule: the program on the server decides."
+        ) + text.removeprefix(ALERTS[name])
+        return about(text, (7301, "3.2"), (9325, "3.8"))
     if name in ("decrypt_error", "missing_extension", "unknown_psk_identity"):
         return about(text, *([(8446, "6.2"), (8446, "4.2.11")] if tls13 else [(4279, "2")]))
     closing = name == "close_notify"
@@ -843,6 +853,13 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
         many = ", " in e["hosts"]
         hosts = f"{'Its hosts are' if many else 'Its only host is'} {e['hosts'].replace(', ', ' and ')}"
         return about(f"{text} {hosts}.", (6066, "3"))
+    if kind == "tls.no_alpn":
+        return about(
+            "The client's hello has no ALPN, so it doesn't say which protocol it means to speak. This server refuses it "
+            "rather than guess. If a server guesses, someone on the path can lead a client to another service than it "
+            "meant, and that one takes the message for its own protocol. Mbed TLS would go on: the lab's program decides this.",
+            (7301, "3.2"), (9325, "3.8"),
+        )  # fmt: skip
     if kind == "lab.psk":
         return about(
             f"The {e['program']} was given this key beforehand, and it is for {e['identity']}. Whoever has it can pose as either "

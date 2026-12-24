@@ -141,7 +141,7 @@ CLIENT = {
         "Protocols it offers (ALPN)",
         "What the client can speak once the connection is up. hello/1 answers in text, hello/2 in JSON.",
         {**protocols(), "hello/9": "hello/9, which the server doesn't speak",
-         NO_ALPN: "none: the server falls back to hello/1"},
+         NO_ALPN: "none"},
     ),
     "ciphers": Choice(
         "Ciphers it offers",
@@ -194,6 +194,12 @@ SERVER = {
         "Protocols it speaks (ALPN)",
         "The server takes the first of its own that the client offers too: its order decides, not the client's.",
         protocols(),
+    ),
+    "no_alpn": Choice(
+        "A client without ALPN",
+        "Such a client may be old, or mean another protocol. A server that guesses can be made to take a message of one "
+        "protocol for one of another.",
+        {"": "it speaks hello/1 with it", "refuse": "it refuses it"},
     ),
     "client_auth": Choice(
         "The client's certificate",
@@ -310,6 +316,8 @@ PRESETS = [
     ("The host left unsaid", "Without SNI the server can only guess, and sends another host's certificate.",
      {"sni": NO_SNI}),
     ("No protocol in common", "ALPN fails, and the handshake with it.", {"alpn": "hello/9"}),
+    ("A protocol left unsaid", "The client names none, and this server doesn't guess: it refuses.",
+     {"alpn": NO_ALPN, "no_alpn": "refuse"}),
     ("A wrong guess", "The client sends an x25519 key, but the server wants secp256r1: one more round trip.",
      {"server_groups": "secp256r1"}),
     ("No cipher in common", "The client offers only AES-128, and the server takes only ChaCha20.",

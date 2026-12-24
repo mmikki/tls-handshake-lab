@@ -23,6 +23,8 @@ IN_BOTH = [
     (DEMAND | {"client_cert": "wrong-usage"}, "server", "unsupported_certificate", "device-1: another use"),
     ({"sni": "other.example"}, "server", "unrecognized_name", "no certificate for other.example"),
     ({"alpn": "hello/1", "server_alpn": "hello/2"}, "server", "no_application_protocol", "no protocol in common"),
+    ({"alpn": "none", "no_alpn": "refuse"}, "server", "no_application_protocol", "the client named no protocol"),
+    ({"alpn": "hello/9", "no_alpn": "refuse"}, "server", "no_application_protocol", "no protocol in common"),
     ({"ciphers": "aes128", "server_ciphers": "chacha20"}, "server", "handshake_failure", "no cipher suite in common"),
 ]
 IN_ONE = [

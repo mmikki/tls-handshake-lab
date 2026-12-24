@@ -120,7 +120,7 @@ def of_the_server(add, told: list[dict], own: dict, by_key: bool, timeline: list
     number = told[0]["connection"]
     if alert and alert["message"] == "Alert protocol_version":
         add(alert, VERSION, None, versions, own["versions"], NEWEST)
-    elif alert and alert["message"] == "Alert no_application_protocol":
+    elif alert and alert["message"] == "Alert no_application_protocol" and alpn:
         add(alert, PROTOCOL, None, alpn, own["alpn"], OURS)
     elif alert and alert["message"] == "Alert handshake_failure" and not answered:
         # A server without TLS 1.3 takes a hello that offers only that for one of TLS 1.2.

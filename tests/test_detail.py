@@ -52,6 +52,7 @@ def test_each_box_adds_its_own_steps(tls):
     ({"broken": "expired"}, "api.example: valid now?"), ({"broken": "bad-signature"}, "who issued api.example?"),
     ({"broken": "wrong-usage-sent"}, "api.example: meant for servers?"), ({"sni": "other.example"}, "SNI: other.example"),
     ({"alpn": "hello/1", "server_alpn": "hello/2"}, "no protocol to choose"),
+    ({"alpn": "none", "no_alpn": "refuse"}, "no protocol named"),
     ({"ciphers": "aes128", "server_ciphers": "chacha20"}, "no cipher suite to choose"),
     ({"psk": "unknown"}, "a key for device-1?"), ({"checks": "nothing"}, "certificate not checked"),
 ], ids=str)  # fmt: skip

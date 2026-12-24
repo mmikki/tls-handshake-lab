@@ -79,6 +79,8 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
         return next(
             (f"no certificate for {e['asked']}" for e in before if e["event"] == "tls.sni" and not e["chosen"]), ""
         )
+    if alert == "no_application_protocol" and any(e["event"] == "tls.no_alpn" for e in before):
+        return f"the {other} named no protocol"
     if alert in ("missing_extension", "unknown_psk_identity"):
         unknown = [e for e in before if e["event"] == "tls.psk" and e["result"] == "unknown"]
         return f"no key for {unknown[0]['identity']}" if unknown else ""
