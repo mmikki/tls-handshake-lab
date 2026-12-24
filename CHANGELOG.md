@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+What someone can do who has a client's pre-shared key now, and not only later:
+pose as the client, or stand between the two sides.
+
 - **Someone in between, with the leaked key:** a lesson, and an option for setups
   of your own. The attacker is the server to the client and the client to the
   server, reads what the two say, and changes it. The client asks for a greeting,
@@ -18,6 +23,9 @@ All notable changes are listed here. The format follows
 - **Fixed:** a run that was killed, or sometimes one that was interrupted, left its
   stopped containers behind. A later run now removes those with the lab's label
   that are more than ten minutes old.
+- **The requirements are accepted,** and say what the lab does and doesn't show.
+- The events of an attacker in between have a new field, `side`. Their format is
+  still version 1, and setups saved by 0.2.0 still load.
 
 ## [0.2.0] - 2026-12-24
 
