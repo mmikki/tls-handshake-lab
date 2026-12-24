@@ -10,6 +10,7 @@
 #include <mbedtls/debug.h>
 #include <mbedtls/error.h>
 #include <mbedtls/oid.h>
+#include <mbedtls/version.h>
 #include <mbedtls/x509_crt.h>
 
 static void put_string(const char *s, size_t len)
@@ -70,6 +71,15 @@ void lab_event(const char *event, ...)
     }
     end();
     va_end(args);
+}
+
+void lab_started(void)
+{
+    begin("lab.started");
+    fprintf(stderr, ",\"format\":%d", LAB_FORMAT);
+    const char *release = mbedtls_version_get_string();
+    field("mbedtls", release, strlen(release));
+    end();
 }
 
 static struct timespec found_unfit; /* when Mbed TLS last said that a certificate is */

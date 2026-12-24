@@ -1,10 +1,12 @@
 """docs/events.md names every event and field that a run records, and no
 others (TLS-10)."""
 
+import os
 import re
 from pathlib import Path
 
-from conftest import run
+from compare import FORMAT
+from conftest import each_version, find, run
 
 DOCUMENT = Path(__file__).parents[1] / "docs" / "events.md"
 RUNS = (  # between them, every event but lab.text, a program's plain output, and
@@ -31,3 +33,16 @@ def test_the_document_has_the_events_and_fields_of_the_runs():
         for e in run(**choices)[1]:
             recorded.setdefault(e["event"], set()).update(set(e) - {"program", "t", "event"})
     assert documented() == recorded
+
+
+@each_version
+def test_each_program_says_its_format_and_its_mbed_tls(tls):
+    """QUA-4: first of all, so that a reader can stop there."""
+    pinned = re.search(r"^ARG MBEDTLS=(\S+)$", (DOCUMENT.parents[1] / "Containerfile").read_text(), re.MULTILINE)[1]
+    release = os.environ.get("LAB_MBEDTLS") or pinned  # scripts/try-mbedtls.sh tries another
+    _, timeline = run(tls=tls)
+    for program in ("client", "server"):
+        first = next(e for e in timeline if e["program"] == program)
+        assert first == find(timeline, "lab.started", program)[0]
+        assert (first["format"], first["mbedtls"]) == (FORMAT, release)
+    assert f"**The format is version {FORMAT}.**" in DOCUMENT.read_text()

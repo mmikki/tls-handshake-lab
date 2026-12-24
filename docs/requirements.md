@@ -146,7 +146,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | SEC-1 | M | The web application listens on localhost only, and the containers have no network outside their own. | done: it listens on 127.0.0.1, and refuses runs asked for by another site or under another host name (`tests/test_web.py`); the containers have no route outside |
 | SEC-2 | M | **Secrets are shown on purpose:** keys and the key schedule's secrets appear in the records and reports. Every key is made for one run and never reused, and the web application, the report and the README say so. The instrumented library is marked as unsafe for any other use, in its name, its build output and the README. | done: said by the web application, the README and each report, and in the image's name (`tests/test_web.py`, `tests/test_report.py`) |
 | SEC-3 | M | Scenario files are data: loading one never runs code from it, and its values are checked before they reach the containers. | done: only the lab's own choices are accepted, or for a host, a name, a subject or a date a value in one strict form, and a run checks them again (`tests/test_scenario.py`) |
-| SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | partial: rootless, no capabilities, read-only |
+| SEC-4 | S | The containers run unprivileged and rootless, with only the capabilities they need. | done: rootless, as nobody, with no capabilities and no way to get any, and a read-only file system but for temporary files in memory (`lab/run.py`, `Containerfile`, `tests/test_run.py`) |
 
 ## 6. Quality
 
@@ -155,7 +155,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | QUA-1 | M | One command builds the images and starts the web application, on Linux with Podman. No other installation. | done: `scripts/start.sh`; the host also needs Python's `cryptography` |
 | QUA-2 | M | A run takes a few seconds, not minutes, once the images are built, and works offline. | done: half a second, or a little more, on the development computer (measured 2026-12-23), and it works where the computer has no network at all (`tests/test_run.py`) |
 | QUA-3 | M | Every lesson's preset runs as a test in CI, and checks the events its explanation depends on, so the explanations can't drift from what the library does. | done: `tests/test_lessons.py` |
-| QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | planned |
+| QUA-4 | S | The patches are tested on each Mbed TLS release the project moves to, and the events' format is versioned. | done: `scripts/try-mbedtls.sh` runs every test on another release, and [a guide](moving-mbedtls.md) says how to move; the format's version is in each run (`docs/events.md`, `tests/test_events.py`) |
 
 ## 7. Decisions
 
@@ -172,6 +172,10 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
   tiny-test-harness's reports; no front-end framework.
 - **tiny-test-harness:** used as a dependency if it fits as it is
   (VIS-7). Section 8 says where it does, and the one place it doesn't.
+
+**Decided** (owner, 2026-12-24):
+- **Mbed TLS's long-term branch,** now 4.1, and not its newest release:
+  [moving-mbedtls.md](moving-mbedtls.md) says why.
 
 ## 8. tiny-test-harness as it is (0.13.0)
 

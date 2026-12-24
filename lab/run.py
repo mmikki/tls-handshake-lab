@@ -55,7 +55,8 @@ from wireshark import CAPTURE, write_capture
 ROOT = Path(__file__).parents[1]
 # The tests keep their runs elsewhere, so that they can delete them.
 RUNS = Path(os.environ.get("LAB_RUNS") or ROOT / "runs")
-IMAGE = "tls-handshake-lab-unsafe"
+# scripts/try-mbedtls.sh has one of its own, with another Mbed TLS.
+IMAGE = os.environ.get("LAB_IMAGE") or "tls-handshake-lab-unsafe"
 PORT = "4433"
 TIMEOUT = 20
 # Podman's own timer rounds to whole seconds, and can end up to a quarter of a second early.

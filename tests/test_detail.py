@@ -42,7 +42,15 @@ def test_each_box_adds_its_own_steps(tls):
     assert found[CHOICES] == {"tls.sni", "tls.choice"}
     assert found[CHECKS] == {"cert.issuer", "cert.check", "cert.checked"}
     assert found[KEYS] == {"tls.keys", "tls.derived"}
-    assert found[INTERNAL] == {"tls.settings", "tls.state", "tls.record", "tls.received", "lab.listening", "lab.done"}
+    assert found[INTERNAL] == {
+        "tls.settings",
+        "tls.state",
+        "tls.record",
+        "tls.received",
+        "lab.started",
+        "lab.listening",
+        "lab.done",
+    }
     assert set(found) == {"", CHOICES, CHECKS, KEYS, INTERNAL}
     page = (run(tls=tls)[0] / "handshake.html").read_text()
     assert all(WORDS[group] in page for group in (CHOICES, CHECKS, KEYS, INTERNAL))

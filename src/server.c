@@ -215,6 +215,7 @@ int main(int argc, char **argv)
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
+    lab_started();
     const char *alpn[LAB_MAX_ALPN + 1];
     lab_split(argv[3], alpn);
 
