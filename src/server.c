@@ -43,14 +43,18 @@ static int on_sni(void *ctx, mbedtls_ssl_context *ssl, const unsigned char *name
     (void)ctx;
     char asked[256];
     snprintf(asked, sizeof asked, "%.*s", (int)len, (const char *)name);
+    char all[MAX_HOSTS * 64] = "";
+    for (size_t i = 0, at = 0; i < n_hosts && at < sizeof all; i++) {
+        at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i > 0 ? ", " : "", hosts[i].name);
+    }
     for (size_t i = 0; i < n_hosts; i++) {
         if (strcmp(hosts[i].name, asked) == 0) {
             chosen = hosts[i].name;
-            lab_event("tls.sni", "asked", asked, "chosen", chosen, NULL);
+            lab_event("tls.sni", "asked", asked, "hosts", all, "chosen", chosen, NULL);
             return mbedtls_ssl_set_hs_own_cert(ssl, &hosts[i].crt, &hosts[i].key);
         }
     }
-    lab_event("tls.sni", "asked", asked, "chosen", "", NULL);
+    lab_event("tls.sni", "asked", asked, "hosts", all, "chosen", "", NULL);
     return -1; /* Mbed TLS answers with the alert unrecognized_name */
 }
 
