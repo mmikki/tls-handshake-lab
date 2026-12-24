@@ -189,6 +189,7 @@ static struct {
     struct timespec t;
     char subject[256];
     words_t uses;
+    words_t key_uses; /* empty if the certificate doesn't say */
     int on_curve;
     char curve[32];
 } leaf;
@@ -203,10 +204,25 @@ static void remember_leaf(const mbedtls_x509_crt *crt, const char *subject)
         add_word(&leaf.uses, "anything", 8);
     } else {
         for (const mbedtls_x509_sequence *s = &crt->ext_key_usage; s != NULL; s = s->next) {
-            const char *use = MBEDTLS_OID_CMP(MBEDTLS_OID_SERVER_AUTH, &s->buf) == 0   ? "servers"
-                              : MBEDTLS_OID_CMP(MBEDTLS_OID_CLIENT_AUTH, &s->buf) == 0 ? "clients"
-                                                                                       : "something else";
+            const char *use = MBEDTLS_OID_CMP(MBEDTLS_OID_SERVER_AUTH, &s->buf) == 0              ? "servers"
+                              : MBEDTLS_OID_CMP(MBEDTLS_OID_CLIENT_AUTH, &s->buf) == 0            ? "clients"
+                              : MBEDTLS_OID_CMP(MBEDTLS_OID_ANY_EXTENDED_KEY_USAGE, &s->buf) == 0 ? "any use"
+                                                                                                  : "something else";
             add_word(&leaf.uses, use, strlen(use));
+        }
+    }
+    if (mbedtls_x509_crt_has_ext_type(crt, MBEDTLS_X509_EXT_KEY_USAGE)) {
+        static const struct {
+            unsigned int bit;
+            const char *name;
+        } known[] = {{MBEDTLS_X509_KU_DIGITAL_SIGNATURE, "signatures"}, {MBEDTLS_X509_KU_KEY_ENCIPHERMENT, "encrypting keys"}};
+        for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
+            if (mbedtls_x509_crt_check_key_usage(crt, known[i].bit) == 0) {
+                add_word(&leaf.key_uses, known[i].name, strlen(known[i].name));
+            }
+        }
+        if (leaf.key_uses.len == 0) {
+            add_word(&leaf.key_uses, "something else", 14);
         }
     }
     leaf.on_curve = PSA_KEY_TYPE_IS_ECC(mbedtls_pk_get_key_type(&crt->pk));
@@ -225,9 +241,12 @@ static void last_checks(const mbedtls_ssl_context *ssl)
         one_check(leaf.t, leaf.subject, 0, "curve", leaf.curve, "one of its groups",
                   (flags & MBEDTLS_X509_BADCERT_BAD_KEY) != 0 ? "not among them" : "good");
     }
-    uint32_t misused = MBEDTLS_X509_BADCERT_KEY_USAGE | MBEDTLS_X509_BADCERT_EXT_KEY_USAGE;
+    if (leaf.key_uses.len != 0) {
+        one_check(leaf.t, leaf.subject, 0, "key use", leaf.key_uses.text, "signatures",
+                  (flags & MBEDTLS_X509_BADCERT_KEY_USAGE) != 0 ? "another use" : "good");
+    }
     one_check(leaf.t, leaf.subject, 0, "use", leaf.uses.text, expecting ? "servers" : "clients",
-              (flags & misused) != 0 ? "another use" : "good");
+              (flags & MBEDTLS_X509_BADCERT_EXT_KEY_USAGE) != 0 ? "another use" : "good");
 }
 
 static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags)

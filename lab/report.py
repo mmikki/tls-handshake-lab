@@ -94,6 +94,7 @@ def common_name(name: str) -> str:
 
 def check_label(e: dict) -> str:
     asked = {"dates": "valid now?", "name": f"for {e['wanted']}?", "use": f"meant for {e['wanted']}?",
+             "key use": "may its key sign?",
              "strength": "strong enough?", "curve": "its curve taken?"}  # fmt: skip
     return f"{common_name(e['subject'])}: {asked[e['check']]}"
 

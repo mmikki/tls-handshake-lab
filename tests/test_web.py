@@ -23,6 +23,12 @@ WARNINGS = (
     "client-curve",
     "key",
     "key-cipher",
+    "root-dates",
+    "intermediate-dates",
+    "ca-usage",
+    "key-usage",
+    "client-dates",
+    "client-key-usage",
 )
 
 

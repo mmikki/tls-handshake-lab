@@ -116,3 +116,31 @@ def test_every_choice_has_an_option_and_a_default():
     for name, choice in CHOICES.items():
         assert f"--{name.replace('_', '-')}" in shown
         assert DEFAULTS[name] in choice.options
+
+
+@pytest.mark.parametrize("setup, says", [
+    ({"root_from": "2026-01-02", "root_until": "2026-01-01"}, "The last day of the root's certificate is before its first"),
+    ({"intermediate_from": "2026-01-02", "intermediate_until": "2026-01-01"}, "of the intermediate's certificate"),
+    ({"client_from": "2026-01-02", "client_until": "2026-01-01"}, "of the client's certificate"),
+    ({"valid_from": "2026-01-02", "valid_until": "2026-01-01"}, "of the server's certificate"),
+    ({"broken": "wrong-usage", "usage": "both"}, "leave what it is for to the lab"),
+    ({"broken": "wrong-usage-sent", "key_usage": "sign"}, "leave what it is for to the lab"),
+    ({"client_cert": "expired", "client_until": "2099-01-01"}, "leave its dates to the lab"),
+    ({"client_cert": "wrong-usage", "client_usage": "both"}, "leave what it is for to the lab"),
+    ({"root_subject": "Lab Intermediate"}, "The CAs need a name each"),
+    ({"intermediate_subject": "Lab Upper Intermediate"}, "The CAs need a name each"),
+    ({"root_subject": "My CA", "intermediate_subject": "My CA"}, "The CAs need a name each"),
+], ids=str)  # fmt: skip
+def test_the_choices_for_every_certificate_fit_together(setup, says):
+    with pytest.raises(ValueError, match=says):
+        checked(setup)
+    for name in setup:  # and each alone is fine
+        checked({k: v for k, v in setup.items() if k != name})
+
+
+def test_the_client_s_own_fields_have_the_same_strict_forms():
+    for name, like in (("root_subject", "subject"), ("intermediate_subject", "subject"), ("client_subject", "subject"),
+                       ("client_names", "names"), ("root_from", "valid_from"), ("client_until", "valid_from")):  # fmt: skip
+        for value in BAD[like]:
+            with pytest.raises(ValueError):
+                checked({name: value})

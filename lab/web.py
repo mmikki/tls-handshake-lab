@@ -30,11 +30,13 @@ from compare import differences
 from forecast import conflicts
 from run import RUNS, run
 from scenario import (
+    AUTHORITIES,
     BOTH,
     CERTIFICATES,
     CHOICES,
     CLIENT,
     DEFAULTS,
+    DEVICE,
     MOST_BYTES,
     PRESETS,
     SERVER,
@@ -196,7 +198,9 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
 <form method="post" action="/run">{kept}<h2>The setup</h2>
 <div class="sides"><fieldset><legend>Client</legend>{fields(CLIENT)}</fieldset>
 <fieldset><legend>Server</legend>{fields(SERVER)}</fieldset></div>
-<fieldset class="both"><legend>Certificates</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
+<fieldset class="both"><legend>The server's certificate</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
+<fieldset class="both"><legend>The CAs above it</legend><div class="sides">{fields(AUTHORITIES)}</div></fieldset>
+<fieldset class="both"><legend>The client's certificate, if it has one</legend><div class="sides">{fields(DEVICE)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
 {warning(foreseen(setup, in_both))}<button>Run the handshake</button> {both}
 <small>It takes a few seconds: two containers start, talk and are removed.</small></form>
