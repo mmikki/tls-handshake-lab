@@ -44,6 +44,8 @@ RUNS = Path(os.environ.get("LAB_RUNS") or ROOT / "runs")
 IMAGE = "tls-handshake-lab-unsafe"
 PORT = "4433"
 TIMEOUT = 20
+# Podman's own timer rounds to whole seconds, and can end up to a quarter of a second early.
+EARLY = 0.3
 
 
 def container(name: str, network: str, certs: Path, *command: str) -> list[str]:
@@ -96,7 +98,7 @@ def stopped(name: str, asked: float) -> float | None:
     if found.returncode != 0:
         return None  # it was never made
     ended = int(found.stdout) / 1000 - (time.time() - time.monotonic())  # by the programs' clock
-    return ended if ended - asked >= TIMEOUT else None
+    return ended if ended - asked >= TIMEOUT - EARLY else None
 
 
 def run(given: dict[str, str]) -> tuple[Path, list[dict]]:

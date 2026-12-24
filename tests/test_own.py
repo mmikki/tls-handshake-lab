@@ -80,11 +80,11 @@ def test_the_certificate_says_what_the_learner_wrote(tls):
 
 @pytest.mark.parametrize("day, works", [(-1, False), (0, True)], ids=["yesterday", "today"])
 def test_the_last_day_counts_in_full(day, works):
-    now = datetime.datetime.now(UTC)
-    if now.hour == 23 and now.minute >= 58:
-        pytest.skip("the day could end during the run")
-    last = (now.date() + datetime.timedelta(days=day)).isoformat()
-    _, timeline = run(valid_from="2020-01-01", valid_until=last)
+    for _ in range(2):  # once more if the day ended during the run
+        today = datetime.datetime.now(UTC).date()
+        _, timeline = run(valid_from="2020-01-01", valid_until=(today + datetime.timedelta(days=day)).isoformat())
+        if datetime.datetime.now(UTC).date() == today:
+            break
     assert (len([e for e in timeline if e["event"] == "lab.done"]) == 2) == works
 
 
