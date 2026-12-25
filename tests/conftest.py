@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -50,19 +52,61 @@ def _sharing(request):
     used["setups"] = None if alone else set()
 
 
+# What lab/make_certificates.py does once, for each line that it is given.
+MAKER = """
+import json, sys
+sys.path.insert(0, "/lab")
+from make_certificates import Certificates, make
+for line in sys.stdin:
+    print(json.dumps(make(Certificates(**json.loads(line)))), flush=True)
+"""
+maker = {}  # this process's, once it has one
+
+
+def certificates_from_the_maker(directory, wanted):
+    """What run.make_certificates does, by the same program in the same image,
+    but in one container for all the runs of this process: to start one for each
+    run is a quarter of the tests' time. It ends when this process does."""
+    import run as runner
+
+    if not maker:
+        command = runner.closed("none")
+        command[command.index("--timeout") + 1] = "3600"
+        maker["process"] = subprocess.Popen([*command, "--rm", "--interactive", runner.IMAGE, "python3", "-c", MAKER],
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)  # fmt: skip
+    process = maker["process"]
+    process.stdin.write(json.dumps(asdict(wanted)) + "\n")
+    process.stdin.flush()
+    for name, text in json.loads(process.stdout.readline()).items():
+        (directory / name).write_text(text)
+        (directory / name).chmod(0o644)
+
+
+def run_setup(given, alone):
+    """A run of its own: just as the lab does it if `alone`, or else with the maker's certificates."""
+    import run as runner
+
+    if alone:
+        return runner.run(given)
+    own, runner.make_certificates = runner.make_certificates, certificates_from_the_maker
+    try:
+        return runner.run(given)
+    finally:
+        runner.make_certificates = own
+
+
 def run(sni="api.example", alpn=BOTH, server_alpn=BOTH, tls="1.3", **choices):
     """Runs the defaults, with what a test changes. Many tests look at the same
     setup, and share its run: a test must leave the run's files as they are. One
     that asks for a setup twice gets two runs, and one with `own_run` or
-    `monkeypatch` shares none. With LAB_SHARE_RUNS=no, no test
-    shares any."""
-    from run import run as run_setup
+    `monkeypatch` shares none, nor the container that makes the certificates.
+    With LAB_SHARE_RUNS=no, no test shares any."""
     from scenario import checked, dump
 
     given = {"sni": sni, "alpn": alpn, "server_alpn": server_alpn, "tls": tls, **choices}
     setup = dump(checked(given))
-    if used["setups"] is None or setup in used["setups"]:
-        return run_setup(given)
+    if (alone := used["setups"] is None) or setup in used["setups"]:
+        return run_setup(given, alone)
     used["setups"].add(setup)
     SHARED.mkdir(parents=True, exist_ok=True)
     note = SHARED / hashlib.sha256(setup.encode()).hexdigest()
@@ -70,7 +114,7 @@ def run(sni="api.example", alpn=BOTH, server_alpn=BOTH, tls="1.3", **choices):
         fcntl.flock(f, fcntl.LOCK_EX)  # whoever comes second waits for the first one's run
         f.seek(0)
         if not (name := f.read()):
-            directory, timeline = run_setup(given)
+            directory, timeline = run_setup(given, alone=False)
             f.write(directory.name)
             return directory, timeline
     directory = RUNS / name
