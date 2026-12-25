@@ -237,10 +237,15 @@ def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
     assert directory.name not in left.stdout
 
 
-@pytest.mark.parametrize("leak", ["later", "posing", "between"])
-def test_no_container_of_someone_with_the_key_is_left(own_run, leak):
+@pytest.mark.parametrize(
+    "choices",
+    [{"psk": "same", "fresh": "none", "leak": "later"}, {"psk": "same", "leak": "posing"}, {"psk": "same", "leak": "between"},
+     {"tls": "1.3,1.2", "path": "older"}],
+    ids=str,
+)  # fmt: skip
+def test_no_container_of_an_attacker_is_left(own_run, choices):
     """RUN-3: of the client, the server and the attacker."""
-    directory, timeline = run(psk="same", fresh="none" if leak == "later" else "", leak=leak)
+    directory, timeline = run(**choices)
     assert find(timeline, "lab.done", "attacker")
     listed = subprocess.run(
         ["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True

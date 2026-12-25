@@ -66,14 +66,14 @@ wrong; `problems` is the same in words.
 | `wire.waits` | `seconds` | The attacker has the copy that `wire.copied` tells of, and waits for so many seconds, a number, before it sends it. Only if the setup says so |
 | `wire.copied` | `records` | The attacker has what the client sent on its second connection before the server had answered: so many TLS records |
 | `wire.record` | `way`, `bytes` | It `sent` one of them to the server, or `received` one from it, as it is on the wire |
-
+| `wire.changed` | `sender`, `what`, `was`, `now` | Someone on the path changed a record that the `client` or the `server` sent, and passed it on: the client's `offer` of TLS 1.3, or the server's `mark`. `was` and `now` are the record before and after, as on the wire. What they pass on unchanged has no event |
 | `wire.recorded` | `records` | The attacker has a recording of the whole connection, from both sides: so many TLS records |
 | `lab.leaked` | `identity`, `key` | The attacker has got the pre-shared key, after the connection was over, and the name it goes by |
 | `wire.opened` | `sender`, `text` | The attacker made the keys from the pre-shared key and the recording, and read the data in a record that the `client` or the `server` sent |
 | `wire.sealed` | `sender`, `records` | A record of `sender`'s doesn't open, so the attacker stops. `records` is how many are left, with that one |
 
-An attacker does one of the two, or connects as the client, and then has the
-events of a client. One in between has those of a server and of a client, each
+An attacker does one of these: send a copy, change what passes, or read a
+recording. Or they connect as the client, and then have the events of a client. One in between has those of a server and of a client, each
 with its `side`. What the server does on the attacker's connection, if there
 is one, comes after its last `lab.reconnect`. A copy always ends with `lab.failed`, and the server
 ends with `lab.done` all the same.
@@ -83,7 +83,7 @@ ends with `lab.done` all the same.
 | Event | Fields | When |
 |---|---|---|
 | `lab.started` | `format`, `mbedtls` | The program has begun. `format` is a number, the version of this format, and `mbedtls` the release that it was built with, such as `4.1.2`. An attacker without TLS has no `mbedtls` |
-| `lab.listening` | `port`, `hosts` | The server is ready for the client. `hosts` are the names it serves, its default first. An attacker in between says it too, without `hosts` |
+| `lab.listening` | `port`, `hosts` | The server is ready for the client. `hosts` are the names it serves, its default first. An attacker whom the client connects to says it too, without `hosts` |
 | `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by. If the attacker says so, they have the client's, and use it: as the client, or in between |
 | `lab.forgot` | | The server has emptied its memory of TLS 1.2's sessions |
 | `lab.no_early_data` | | The server takes no early data from now on, though it did when it gave its ticket |

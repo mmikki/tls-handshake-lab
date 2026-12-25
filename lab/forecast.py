@@ -19,6 +19,10 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
     if not tls:
         offered, taken = VERSIONS[setup["tls"]], VERSIONS[setup["server_tls"]]
         found["versions"] = f"No version of TLS in common: the client offers {offered}, and the server takes {taken}."
+    if setup["path"]:
+        found["path"] = (
+            "Someone on the path strikes TLS 1.3 out of the client's offer. One of the two notices, and ends the handshake."
+        )
     hosts = setup["hosts"].split(",")
     if setup["sni"] not in (NO_SNI, *hosts):
         found["host"] = f"The client asks for {setup['sni']}, and the server doesn't have that host."

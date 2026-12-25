@@ -24,6 +24,7 @@ RUNS = (  # between them, every event but lab.text, a program's plain output, an
     {"resume": "yes", "early": "refused"},
     {"resume": "yes", "early": "once"},
     {"resume": "yes", "early": "late"},
+    {"tls": "1.3,1.2", "path": "unmarked"},
 )
 
 

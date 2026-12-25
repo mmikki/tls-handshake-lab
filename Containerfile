@@ -38,7 +38,7 @@ RUN mkdir /out && for p in client server between; do \
 FROM docker.io/library/debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends python3-cryptography && rm -rf /var/lib/apt/lists/*
 COPY --from=programs /out/ /usr/local/bin/
-# What makes each run's certificates (RUN-6), who sends a copy of the client's early data, and who
-# tries to read a recorded connection with a leaked key.
-COPY lab/certificates.py lab/make_certificates.py lab/attacker.py lab/eavesdropper.py /lab/
+# What makes each run's certificates (RUN-6), who sends a copy of the client's early data, who
+# tries to read a recorded connection with a leaked key, and who changes what the two say on its way.
+COPY lab/certificates.py lab/make_certificates.py lab/attacker.py lab/eavesdropper.py lab/changer.py /lab/
 USER nobody

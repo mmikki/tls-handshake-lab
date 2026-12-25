@@ -94,6 +94,11 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
         return f"the {other} sent no certificate" if shown and not shown[-1]["fields"].get("subjects") else ""
     if any(e["what"] == CHOSEN.get(alert) and not e["chosen"] for e in chosen):
         return f"no {CHOSEN[alert]} in common"
+    got = [r for r in told if r["way"] == "received"]
+    if alert == "illegal_parameter" and got and "downgrade" in got[-1]["fields"]:
+        return "the server's mark, which says that it was asked for less than TLS 1.3"
+    if alert == "decrypt_error" and got and got[-1]["message"] == "ServerKeyExchange":
+        return "the server's signature doesn't fit what the client saw"
     said = [e["text"] for e in before if e["event"] == "mbedtls.debug"]
     if alert == "unexpected_message" and any(text.startswith(TOO_MUCH) for text in said):
         return "early data, which it should have skipped"

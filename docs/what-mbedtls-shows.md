@@ -137,8 +137,15 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
 - **A server that settles for TLS 1.2 marks it.** If it has TLS 1.3 too, its
   random value ends with `DOWNGRD` and a 1 (RFC 8446, 4.1.3), and the lab shows
   that as `downgrade`. Mbed TLS's client looks for the mark if it offered
-  TLS 1.3, and ends the handshake with `illegal_parameter`. The lab doesn't show
-  that: it takes someone on the path who changes the hello.
+  TLS 1.3, and ends the handshake with `illegal_parameter`. The lab
+  shows that with someone on the path who strikes out the offer
+  (`lab/changer.py`). Its debug output doesn't say why the client stops, so the
+  lab tells it from the mark in the message before the alert.
+- **The mark can't be wiped out.** The server's signature covers its random
+  value, so the client ends with `decrypt_error`. If the server has only TLS 1.2
+  there is no mark, and the changed hello comes out at the client's `Finished`:
+  Mbed TLS makes the master secret from the handshake's hash (RFC 7627), so the
+  two have different keys, and the server answers `bad_record_mac`.
 - **A client that offers TLS 1.3 sends a session ID even without a session**
   (RFC 8446, D.4). A TLS 1.2 server that remembers sessions looks for it, and
   finds none.

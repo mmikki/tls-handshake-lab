@@ -407,6 +407,16 @@ BOTH = {
             "between": "someone on the path gets the key, and stands between the two",
         },
     ),
+    "path": Choice(
+        "Someone on the path",
+        "Whoever runs a network between the two can change what passes. The first messages are in the clear, so they can try "
+        "to make the two speak an older TLS, whose weaknesses they may know. The client must offer both versions.",
+        {
+            "": "changes nothing",
+            "older": "strikes TLS 1.3 out of the client's offer",
+            "unmarked": "the same, and wipes out the mark by which the server would tell of it",
+        },
+    ),
     "resume": Choice(
         "Connect again",
         "The server gives the client a ticket, or remembers the session itself. So the next connection can go on from "
@@ -510,6 +520,12 @@ PRESETS = [
      {"psk": "same", "leak": "between"}),
     ("An older server", "The client offers TLS 1.3 and 1.2. The server has only 1.2, so that is what they speak.",
      {"tls": "1.3,1.2", "server_tls": "1.2"}),
+    ("TLS 1.3, struck out", "Someone on the path takes it out of the client's offer. The server marks its answer, and the client stops.",
+     {"tls": "1.3,1.2", "path": "older"}),
+    ("The mark wiped out too", "They also remove the server's mark. But the server signs what it sent, and the client notices.",
+     {"tls": "1.3,1.2", "path": "unmarked"}),
+    ("No mark to wipe out", "The server has only TLS 1.2, and leaves no mark. But each side saw another hello, so their keys differ.",
+     {"tls": "1.3,1.2", "server_tls": "1.2", "path": "older"}),
     ("No version in common", "The client has only TLS 1.2, and the server no longer takes it: it refuses at once.",
      {"tls": "1.2", "server_tls": "1.3"}),
     ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
@@ -575,14 +591,24 @@ def checked(given: dict) -> dict[str, str]:
         raise ValueError(
             "The key can leak only if both sides have the same one, and the lab shows it with a single connection of the client's: don't connect again."
         )
+    if setup["path"] and (setup["tls"] != "1.3,1.2" or setup["server_tls"] == "1.3"):
+        raise ValueError(
+            "Someone on the path strikes out TLS 1.3 so that the two speak 1.2: the client has to offer both, and the server to take 1.2."
+        )
+    if setup["path"] and (setup["psk"] or setup["resume"]):
+        raise ValueError(
+            "The lab shows someone who changes the hello with certificates and a single connection: leave out the pre-shared key, and don't connect again."
+        )
     if setup["early"] and setup["resume"] != "yes" and (setup["early"], setup["resume"]) != ("yes", "lost"):
         raise ValueError("Early data needs a ticket from the connection before: choose to connect again with one.")
     return setup
 
 
 def agreed(setup: dict[str, str]) -> str | None:
-    """The version of TLS that the two sides will speak: the newest that both have."""
-    return max(set(setup["tls"].split(",")) & set(setup["server_tls"].split(",")), default=None)
+    """The version of TLS that the two sides will speak: the newest that both
+    have, and that nobody on the path strikes out."""
+    offered = {"1.2"} if setup["path"] else set(setup["tls"].split(","))
+    return max(offered & set(setup["server_tls"].split(",")), default=None)
 
 
 def wanted(setup: dict[str, str]) -> str:
