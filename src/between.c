@@ -1,11 +1,13 @@
-/* The lab's attacker in between: someone with a leaked pre-shared key, who is
- * the server to the client and the client to the server (LES-9). One hello
- * from the client, and then it ends.
- *   lab-between PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH
+/* The lab's attacker in between: someone with a leaked pre-shared key (LES-9),
+ * or with the stolen key of the server's certificate (LES-12), who is the server
+ * to the client and the client to the server. One hello from the client, and
+ * then it ends.
+ *   lab-between PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH CRT KEY
  * The first five are what it takes from the client, on PORT, and the next
  * seven where the server is and what it offers there. "-" is for none, or for
  * Mbed TLS's own list. PSK is the file of the key, and FRESH is with or
- * without: whether there is a fresh key exchange too, on both sides.
+ * without: whether there is a fresh key exchange too, on both sides. CRT and
+ * KEY are the server's own, for the client; the server gets no certificate.
  * Two connections, each with its own keys: what comes in on one is decrypted,
  * read and changed, and encrypted again for the other. Every event of a
  * connection says as which side it is. */
@@ -16,6 +18,8 @@
 #include <string.h>
 
 #include <mbedtls/net_sockets.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
 #define TO_THE_CLIENT "server" /* what it is on that connection */
@@ -27,6 +31,9 @@ typedef struct {
     mbedtls_net_context conn;
     const char *alpn[LAB_MAX_ALPN + 1];
 } side_t;
+
+static mbedtls_x509_crt stolen; /* the server's certificate, if they have its key */
+static mbedtls_pk_context stolen_key;
 
 /* As lab-client and lab-server set themselves up. */
 static int prepare(side_t *s, int endpoint, char *version, char *alpn, char *suites, char *groups, const lab_psk *psk,
@@ -43,10 +50,16 @@ static int prepare(side_t *s, int endpoint, char *version, char *alpn, char *sui
     if (lab_set_version(&s->conf, version) != 0 || lab_set_suites_and_groups(&s->conf, suites, groups) != 0) {
         return 2;
     }
-    lab_set_fresh(&s->conf, fresh);
-    if ((ret = mbedtls_ssl_conf_psk(&s->conf, psk->key, sizeof psk->key, (const unsigned char *)psk->identity,
-                                    strlen(psk->identity))) != 0 ||
-        (s->alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&s->conf, s->alpn)) != 0)) {
+    if (psk != NULL) {
+        lab_set_fresh(&s->conf, fresh);
+        ret = mbedtls_ssl_conf_psk(&s->conf, psk->key, sizeof psk->key, (const unsigned char *)psk->identity,
+                                   strlen(psk->identity));
+    } else if (endpoint == MBEDTLS_SSL_IS_SERVER) {
+        ret = mbedtls_ssl_conf_own_cert(&s->conf, &stolen, &stolen_key);
+    } else { /* they know whom they connect to */
+        mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_NONE);
+    }
+    if (ret != 0 || (s->alpn[0] != NULL && (ret = mbedtls_ssl_conf_alpn_protocols(&s->conf, s->alpn)) != 0)) {
         return lab_fail("config", ret);
     }
     lab_observe_conf(&s->conf, 4);
@@ -135,8 +148,8 @@ static int ask(char **argv, const lab_psk *psk, char *answer, size_t size)
 
 int main(int argc, char **argv)
 {
-    if (argc != 15) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH\n", argv[0]);
+    if (argc != 17) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH CRT KEY\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -144,20 +157,35 @@ int main(int argc, char **argv)
     if (psa_crypto_init() != PSA_SUCCESS) {
         return lab_fail("psa_crypto_init", 0);
     }
-    lab_psk psk;
-    if (lab_read_psk(argv[13], &psk) != 0) {
-        return 2;
+    int ret;
+    lab_psk own, *psk = NULL;
+    if (strcmp(argv[13], "-") != 0) {
+        if (lab_read_psk(argv[13], &own) != 0) {
+            return 2;
+        }
+        psk = &own;
+    } else {
+        mbedtls_x509_crt_init(&stolen);
+        mbedtls_pk_init(&stolen_key);
+        if ((ret = mbedtls_x509_crt_parse_file(&stolen, argv[15])) != 0 ||
+            (ret = mbedtls_pk_parse_keyfile(&stolen_key, argv[16], NULL)) != 0) {
+            return lab_fail("stolen certificate", ret);
+        }
+        char subject[256];
+        mbedtls_x509_dn_gets(subject, sizeof subject, &stolen.subject);
+        lab_event("lab.stolen", "subject", subject, NULL);
+        lab_overlook_usage(&stolen); /* whatever it says, they try */
     }
     mbedtls_net_context listener;
     mbedtls_net_init(&listener);
-    int ret = mbedtls_net_bind(&listener, NULL, argv[1], MBEDTLS_NET_PROTO_TCP);
+    ret = mbedtls_net_bind(&listener, NULL, argv[1], MBEDTLS_NET_PROTO_TCP);
     if (ret != 0) {
         return lab_fail("bind", ret);
     }
 
     static side_t client;
     lab_side(TO_THE_CLIENT);
-    if ((ret = prepare(&client, MBEDTLS_SSL_IS_SERVER, argv[2], argv[3], argv[4], argv[5], &psk, argv[14])) != 0) {
+    if ((ret = prepare(&client, MBEDTLS_SSL_IS_SERVER, argv[2], argv[3], argv[4], argv[5], psk, argv[14])) != 0) {
         return ret;
     }
     lab_side(NULL);
@@ -175,7 +203,7 @@ int main(int argc, char **argv)
     if (hear(&client, "app.request", request, sizeof request) != 0) {
         return 1;
     }
-    ret = ask(argv, &psk, answer, sizeof answer);
+    ret = ask(argv, psk, answer, sizeof answer);
     lab_side(TO_THE_CLIENT);
     if (ret == 0) {
         hide_order(answer);

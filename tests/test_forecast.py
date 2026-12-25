@@ -3,6 +3,7 @@ each setup that they warn of fails, and its neighbour, which they don't warn
 of, works."""
 
 import pytest
+from compare import worked
 from conftest import run
 from forecast import conflicts
 from scenario import CHOICES, checked
@@ -157,6 +158,12 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
         ("", {"psk": "same", "fresh": "none", "groups": "secp256r1", "server_groups": "secp384r1"}),
         ("key-cipher 1.3", {"psk": "same", "fresh": "none", "ciphers": "aes256"}),
         ("key", {"psk": "unknown", "fresh": "none"}),
+        ("stolen", MUTUAL | {"stolen": "between"}),
+        ("stolen", ONLY | {"stolen": "between"}),
+        ("", {"client_auth": "optional", "client_cert": "good", "stolen": "between"}),
+        ("client", ONLY | {"stolen": "later"}),
+        ("host", {"sni": "other.example", "stolen": "between"}),
+        ("", {"sni": "none", "checks": "no-name", "stolen": "between"}),
         ("host ciphers", {"sni": "other.example", "ciphers": "aes128", "server_ciphers": "aes256"}),
     ],
     ids=str,
@@ -168,5 +175,4 @@ def test_a_setup_fails_if_the_page_warns_of_it_and_only_then(tls, expected, choi
         expected = expected[:-4] if expected.endswith(tls) else ""
     assert list(conflicts(setup)) == expected.split()
     _, timeline = run(**{"alpn": setup["alpn"], "server_alpn": setup["server_alpn"], **choices, "tls": tls})
-    worked = sum(e["event"] == "lab.done" for e in timeline) == 2
-    assert worked == (not expected)
+    assert worked(timeline) == (not expected)

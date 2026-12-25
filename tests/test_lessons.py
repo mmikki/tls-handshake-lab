@@ -109,6 +109,18 @@ LESSONS = {
         == [("CN=api.example", "good")],
     ),
     "A longer chain, in RSA": (WORKED | {CHECKED: "4"}, lambda t: certificate_size(t) > 3 * certificate_size(run()[1])),
+    "The real certificate, in the wrong hands": (
+        WORKED | {ORDERS: "1, which the client never gave", LEAKED: "reading and changing the request and the answer"},
+        lambda t: {e["result"] for e in find(t, "cert.check", "client")} == {"good"} and find(t, "lab.stolen", "attacker"),
+    ),
+    "Stolen, revoked, and on the list": (
+        {ALERTS: "certificate_revoked, from the client" + UNREAD, CHECKED: "3", ORDERS: "none", LEAKED: "nothing"},
+        lambda t: find(t, "lab.stolen", "attacker") and not find(t, "app.request", "attacker") and not messages(t, "server"),
+    ),
+    "Stolen too late to read": (
+        WORKED | {LEAKED: "nothing"},
+        lambda t: find(t, "lab.stolen", "attacker") and find(t, "wire.sealed", "attacker"),
+    ),
     "The client proves itself too": (
         WORKED,
         lambda t: '"client":"CN=device-1"' in answers(t)[0]

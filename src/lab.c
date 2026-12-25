@@ -676,6 +676,16 @@ void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1])
     list[n] = NULL;
 }
 
+/* Mbed TLS's server doesn't send a certificate that says it isn't for servers,
+ * as the client would refuse it. To show the client's check, this makes the
+ * server overlook it, as a less careful one would: it forgets, in its own
+ * parsed copy, that the certificate has such a limit. What is sent is the
+ * certificate as it was issued, and the client's check is Mbed TLS's own. */
+void lab_overlook_usage(mbedtls_x509_crt *crt)
+{
+    crt->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE;
+}
+
 int lab_fail(const char *what, int ret)
 {
     char text[160] = "", code[16];

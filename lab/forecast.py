@@ -84,7 +84,12 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
         found["key-usage"] = (
             "The server's certificate doesn't let its key sign, and the server must sign. So Mbed TLS's server won't use it."
         )
-    if setup["client_auth"] == "required":
+    if setup["client_auth"] == "required" and setup["stolen"] == "between":
+        found["stolen"] = (
+            "The server demands a certificate from the client. The attacker has the server's key but not the client's, so the server "
+            "refuses them, and the client gets no answer."
+        )
+    elif setup["client_auth"] == "required":
         found |= client_conflicts(setup, server_groups, today)
     return found
 

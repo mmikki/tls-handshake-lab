@@ -1,5 +1,5 @@
-"""Someone on the path, who recorded a connection and got the pre-shared key
-afterwards (LES-9). Can they read what was said? A program of its own, in a
+"""Someone on the path, who recorded a connection and got a key afterwards: the
+pre-shared one (LES-9), or that of the server's certificate (LES-12). Can they read what was said? A program of its own, in a
 container without a network: it only reads.
 
 It reads a line of JSON from standard input: the records of both sides, in
@@ -9,6 +9,9 @@ for TLS 1.2, RFC 4279 and RFC 5246), and tries to open the records with them.
 What a key exchange gave never crossed the network. If there was one, that
 part is missing here: zeros stand in for it, as TLS itself has it without a
 key exchange, and nothing opens.
+
+The key of a certificate goes into none of those formulas: the server only signs
+with it. So with that one they have zeros for every part.
 
 As the lab's other programs, it tells what it does in a line of JSON for each
 event, on standard error, with the time by the clock that they share.
@@ -23,8 +26,10 @@ import sys
 import time
 from dataclasses import dataclass
 
+from cryptography import x509
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 HEADER, RANDOM = 5, 32  # bytes of a record's header, and of a hello's random value
 CHANGE_CIPHER_SPEC, HANDSHAKE, DATA = 20, 22, 23  # what is in a record
@@ -35,6 +40,8 @@ RETRY = hashlib.sha256(b"HelloRetryRequest").digest()  # a ServerHello's random,
 SUITES = {
     0x1301: ("sha256", AESGCM, 16), 0x1302: ("sha384", AESGCM, 32), 0x1303: ("sha256", ChaCha20Poly1305, 32),
     0x00A8: ("sha256", AESGCM, 16), 0x00A9: ("sha384", AESGCM, 32),
+    0xC02B: ("sha256", AESGCM, 16), 0xC02C: ("sha384", AESGCM, 32), 0xCCA9: ("sha256", ChaCha20Poly1305, 32),
+    0xC02F: ("sha256", AESGCM, 16), 0xC030: ("sha384", AESGCM, 32), 0xCCA8: ("sha256", ChaCha20Poly1305, 32),
     0xCCAB: ("sha256", ChaCha20Poly1305, 32), 0xCCAC: ("sha256", ChaCha20Poly1305, 32),
 }  # fmt: skip
 
@@ -103,9 +110,9 @@ def chosen(hello: bytes) -> tuple[int, bool]:
 
 
 class Listener:
-    """Goes through a recorded connection as each side did, with the pre-shared key only."""
+    """Goes through a recorded connection as each side did, with the pre-shared key only, if there is one."""
 
-    def __init__(self, psk: bytes):
+    def __init__(self, psk: bytes | None):
         self.psk = psk
         self.seen = b""  # the handshake so far
         self.randoms: dict[int, bytes] = {}
@@ -145,7 +152,8 @@ class Listener:
         if kind in (CLIENT_HELLO, SERVER_HELLO):
             self.randoms[kind] = data[6 : 6 + RANDOM]
         if self.tls13 and kind == SERVER_HELLO:
-            early = hmac.digest(bytes(hashlib.new(self.name).digest_size), self.psk, self.name)
+            size = hashlib.new(self.name).digest_size
+            early = hmac.digest(bytes(size), self.psk or bytes(size), self.name)
             self.secret = self.onwards(early)
             self.keys = self.traffic("hs")
         elif self.tls13 and (kind, side) == (FINISHED, "server"):
@@ -158,8 +166,10 @@ class Listener:
 
     def older(self) -> None:
         """TLS 1.2's keys, all from one block. Mbed TLS always makes the master secret from the handshake's hash (RFC 7627)."""
-        size = len(self.psk).to_bytes(2, "big")
-        premaster = size + bytes(len(self.psk)) + size + self.psk
+        premaster = bytes(32)  # what the key exchange gave
+        if self.psk:
+            size = len(self.psk).to_bytes(2, "big")
+            premaster = size + bytes(len(self.psk)) + size + self.psk
         master = prf(premaster, b"extended master secret", self.digest(), 48, self.name)
         iv = 4 if self.cipher is AESGCM else 12
         block = prf(master, b"key expansion", self.randoms[SERVER_HELLO] + self.randoms[CLIENT_HELLO],
@@ -198,8 +208,15 @@ def main() -> None:
     given = json.loads(sys.stdin.read())
     records = [(side, bytes.fromhex(data)) for side, data in given["records"]]
     tell("wire.recorded", records=str(len(records)))
-    tell("lab.leaked", identity=given["identity"], key=given["key"])
-    listener = Listener(bytes.fromhex(given["key"]))
+    if "certificate" in given:
+        certificate = x509.load_pem_x509_certificate(given["certificate"].encode())
+        key = load_pem_private_key(given["key"].encode(), None)
+        if key.public_key() != certificate.public_key():
+            sys.exit("The key isn't that of the certificate.")
+        tell("lab.stolen", subject=certificate.subject.rfc4514_string())
+    else:
+        tell("lab.leaked", identity=given["identity"], key=given["key"])
+    listener = Listener(None if "certificate" in given else bytes.fromhex(given["key"]))
     for number, (side, record) in enumerate(records):
         try:
             text = listener.record(side, record)

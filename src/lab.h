@@ -10,6 +10,7 @@
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crl.h>
+#include <mbedtls/x509_crt.h>
 
 #define LAB_MAX_ALPN 8
 
@@ -77,6 +78,9 @@ void lab_set_fresh(mbedtls_ssl_config *conf, const char *fresh);
 
 /* "a,b" to a NULL-terminated list, which points into text. */
 void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1]);
+
+/* Makes a server overlook that its certificate says it isn't for servers. */
+void lab_overlook_usage(mbedtls_x509_crt *crt);
 
 int lab_fail(const char *what, int ret);
 
