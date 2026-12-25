@@ -21,6 +21,7 @@ from certificates import (
     INTERMEDIATES,
     KEY_USAGE,
     KEYS,
+    LISTS,
     NAMES,
     SERVER_TRUSTS,
     TRUSTS,
@@ -188,6 +189,12 @@ CLIENT = {
         "Whom it trusts",
         "Any CA in the client's list can vouch for any host, so a shorter list leaves fewer to rely on.",
         TRUSTS,
+    ),
+    "lists": Choice(
+        "Lists of revoked certificates",
+        "A CA can take back a certificate before its time is over, say because its key was stolen. The certificate itself "
+        "doesn't change, so a client can tell only from the CA's list (CRL), and it has to fetch new ones in time.",
+        LISTS,
     ),
 }  # fmt: skip
 SERVER = {
@@ -472,6 +479,12 @@ PRESETS = [
      {"intermediate_from": "2023-01-01", "intermediate_until": "2025-12-31"}),
     ("A certificate for something else", "It is good, but for clients. The server sends it anyway, and the client refuses it.",
      {"broken": "wrong-usage-sent"}),
+    ("Revoked, and nobody looked", "The CA has taken the certificate back. Nothing in it says so, and the client doesn't notice.",
+     {"broken": "revoked"}),
+    ("Revoked, and on the list", "The same certificate, but the client has the CA's list, and finds it there.",
+     {"broken": "revoked", "lists": "new"}),
+    ("A list that has run out", "The certificate is good. But the client's list is too old to tell, so it refuses.",
+     {"lists": "old"}),
     ("A name nobody checked", "A CA vouches for the certificate, but for another host. The client doesn't notice.",
      {"broken": "wrong-name", "checks": "no-name"}),
     ("A client that checks nothing", "Everything is encrypted, and anyone could be at the other end.",

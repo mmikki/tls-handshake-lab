@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **Revoked certificates:** three lessons, a mistake to choose for the server's
+  certificate, and an option for what the client has. A client notices only if it
+  has the CA's list of revoked certificates (CRL), and if that list has run out, it
+  refuses good certificates too.
 - **Someone on the path who wants an older TLS:** three lessons, and an option for
   setups of your own. The attacker has no key, and strikes TLS 1.3 out of the
   client's offer. The client notices by a mark that the server leaves, or by the

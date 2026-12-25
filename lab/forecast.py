@@ -71,6 +71,11 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
             what = "The intermediate" if setup["intermediates"] == "1" else "Each intermediate"
             days = (setup["intermediate_from"], setup["intermediate_until"])
             found |= date_conflict("intermediate-dates", what, *days, today)
+        if setup["lists"] == "old":
+            found["lists"] = (
+                "The client's lists of revoked certificates have run out. With them it can't tell whether a certificate is "
+                "still good, so it takes none."
+            )
         if setup["ca_usage"] == "other":
             found["ca-usage"] = (
                 "The CAs' certificates don't let them sign others, so the client takes none that they signed."

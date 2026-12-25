@@ -31,7 +31,8 @@ SECTIONS = {
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
     (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage", (5280, "4.2.1.3"): "Key Usage",
     (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length", (9325, "3.8"): "Application-Layer Protocol Negotiation (ALPN)",
-    (5280, "6.1"): "Basic Path Validation", (5280, "6.1.3"): "Basic Certificate Processing",
+    (5280, "3.3"): "Revocation", (5280, "5.1.2.5"): "Next Update", (5280, "5.1.2.6"): "Revoked Certificates",
+    (5280, "6.1"): "Basic Path Validation", (5280, "6.3"): "CRL Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
     (8446, "5.1"): "Record Layer", (8446, "5.3"): "Per-Record Nonce", (8446, "5.4"): "Record Padding",
     (8446, "2.3"): "0-RTT Data", (8446, "4.2.10"): "Early Data Indication", (8446, "4.5"): "End of Early Data",
@@ -381,6 +382,7 @@ ALERTS = {
     "no_application_protocol": "The client and the server speak no application protocol in common, so ALPN fails and "
     "the handshake with it.",
     "certificate_expired": "The {sender} refuses the certificate: its validity period has ended.",
+    "certificate_revoked": "The {sender} refuses the certificate: its issuer has revoked it.",
     "certificate_unknown": "The {sender} refuses the certificate, for a reason that has no alert of its own.",
     "bad_certificate": "The {sender} refuses the certificate. The checks before this alert say why.",
     "unknown_ca": "The {sender} couldn't link the certificate to a root it trusts. A bad signature, a missing "
@@ -792,6 +794,19 @@ def certificate_check(e: dict) -> dict:
             "the clock: a device that has lost the time refuses good certificates, or takes old ones.",
             (5280, "4.1.2.5"), (5280, "6.1.3"),
         )  # fmt: skip
+    if e["check"] == "revocation":
+        return about(
+            f"A CA can revoke a certificate before its time is over, for instance when its key was stolen. It then puts the "
+            f"certificate's number on a list that it signs (a CRL). The {checker} has {says} (UTC), and {wanted}. "
+            + {
+                "good": "The number isn't there, so the issuer still stands by the certificate.",
+                "revoked": "The number is there, so the certificate doesn't count any more, whatever else is right about it.",
+                "list out of date": "But the list has run out. The certificate may have been revoked since, so Mbed TLS refuses it.",
+            }.get(e["result"], "But the list isn't one that Mbed TLS can rely on.")
+            + "\n\nThe list comes from the CA, not in the handshake, so a client has to fetch it beforehand, and again before it "
+            "runs out. If it has none from a certificate's issuer, Mbed TLS leaves this check out and says nothing.",
+            (5280, "3.3"), (5280, "5.1.2.5" if e["result"] == "list out of date" else "5.1.2.6"), (5280, "6.3"),
+        )  # fmt: skip
     if e["check"] == "name" and says.startswith("CN="):
         return about(
             f"The client wants {wanted}. The certificate has no list of names (subjectAltName), so Mbed TLS looks at its "
@@ -872,6 +887,12 @@ def certificate_checked(e: dict) -> dict:
     if flags & 0x200:
         reasons.append("its validity period hasn't begun")
         sections.append((5280, "4.1.2.5"))
+    if flags & 0x02:
+        reasons.append("its issuer has revoked it")
+        sections.append((5280, "3.3"))
+    if flags & 0x20:
+        reasons.append("the list that would say whether it was revoked has run out")
+        sections.append((5280, "5.1.2.5"))
     if flags & 0x04:
         reasons.append(f"it doesn't name {e.get('expected') or 'the host'}, which the client wants")
         sections.append((9525, "6"))
@@ -1173,6 +1194,15 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "guess the name: the program must tell it which to expect.",
             (9525, "6"),
         )
+    if kind == "cert.unchecked" and e["skipped"] == "revocation":
+        return about(
+            "The server's certificate was revoked by its issuer, and the client has accepted it. Only the lab knows: nothing in the "
+            "certificate says so, as it is the same one as before. A client can tell only if it asks someone, and this one has no list "
+            "of revoked certificates. If the certificate was revoked because its key was stolen, the thief could be at the other end.\n\n"
+            "Mbed TLS checks this only if the program gives it the CA's list. It says nothing if there is none. A certificate that is "
+            "valid for a short time only limits the harm: it soon runs out by itself.",
+            (5280, "3.3"),
+        )  # fmt: skip
     if kind == "cert.unchecked":
         return about(
             "The client takes the certificate without checking it: neither who issued it, nor when it is valid, nor which "

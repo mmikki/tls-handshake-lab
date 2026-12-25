@@ -94,7 +94,7 @@ def common_name(name: str) -> str:
 
 def check_label(e: dict) -> str:
     asked = {"dates": "valid now?", "name": f"for {e['wanted']}?", "use": f"meant for {e['wanted']}?",
-             "key use": "may its key sign?",
+             "key use": "may its key sign?", "revocation": "not revoked?",
              "strength": "strong enough?", "curve": "its curve taken?"}  # fmt: skip
     return f"{common_name(e['subject'])}: {asked[e['check']]}"
 
@@ -121,6 +121,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "cert.unfit":
         bad = "certificate's curve not taken" if e["flags"] & explain.BAD_KEY else "certificate not fit for this"
         return bad, e["problems"].strip(), False
+    if kind == "cert.unchecked" and e["skipped"] == "revocation":
+        return "a revoked certificate, not noticed", "the client has no list", False
     if kind == "cert.unchecked":
         return (
             f"{'certificate' if e['skipped'] == 'everything' else 'name'} not checked",

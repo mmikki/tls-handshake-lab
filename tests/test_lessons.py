@@ -75,6 +75,19 @@ LESSONS = {
         {ALERTS: "unsupported_certificate, from the client" + UNREAD, CHECKED: "3"},
         lambda t: not any(e["flags"] for e in find(t, "cert.checked", "client")) and find(t, "cert.unfit", "client"),
     ),
+    "Revoked, and nobody looked": (
+        WORKED,
+        lambda t: find(t, "cert.unchecked", "client")[0]["skipped"] == "revocation",
+    ),
+    "Revoked, and on the list": (
+        {ALERTS: "certificate_revoked, from the client" + UNREAD, CHECKED: "3"},
+        lambda t: [e["found"][:32] for e in find(t, "cert.check", "client") if e["result"] == "revoked"]
+        == ["the list of CN=Lab Intermediate,"],
+    ),
+    "A list that has run out": (
+        {ALERTS: "certificate_unknown, from the client" + UNREAD, CHECKED: "3"},
+        lambda t: {e["result"] for e in find(t, "cert.check", "client")} == {"good", "list out of date"},
+    ),
     "A name nobody checked": (WORKED, lambda t: find(t, "cert.unchecked", "client")[0]["skipped"] == "name"),
     "A client that checks nothing": (
         WORKED | {CHECKED: "0"},

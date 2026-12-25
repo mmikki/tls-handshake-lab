@@ -39,7 +39,7 @@ where TLS 1.3 calls every one application data.
 
 ## The gap: why a chain was refused
 
-Seven broken certificates (CFG-3), each a test in both versions:
+The broken certificates (CFG-3), each a test in both versions:
 
 | Broken | What the client reports | Alert |
 |---|---|---|
@@ -49,6 +49,9 @@ Seven broken certificates (CFG-3), each a test in both versions:
 | Signature doesn't verify | flag 0x08, not trusted | unknown_ca |
 | Missing intermediate | flag 0x08, not trusted | unknown_ca |
 | Unknown root | flag 0x08, not trusted | unknown_ca |
+| Revoked, and the client has the CA's list | flag 0x02, revoked | certificate_revoked |
+| Revoked, and it has none | Nothing: the client accepts it | none |
+| Good, and the CA's list has run out | flag 0x20, the list has expired | certificate_unknown |
 | Only for client use, on the server | Nothing: the server refuses to use it and stops | handshake_failure, from the server |
 | The same, and the server sends it anyway | flag 0x1000, usage doesn't match | unsupported_certificate |
 
@@ -98,6 +101,11 @@ the patch (TLS-10); `scripts/check.sh upstream` compares them, in CI too.
   names and strength from there (`cert.check`). Mbed TLS makes all the checks
   even when one has failed. The times are those of the callback, just after the
   checks themselves.
+- **Nobody says that a certificate wasn't looked up.** Mbed TLS looks for a
+  revoked certificate only in the lists (CRLs) that the program gave it, by the
+  issuer's name. Without a list from that issuer it leaves the check out, with no
+  flag and nothing in the debug output. With a list that has run out it refuses
+  every certificate of that CA. It doesn't fetch lists itself.
 - **What a certificate is for is checked after the callback,** so a client's
   certificate for servers only passes the reported checks and is refused
   afterwards. The lab reads that result from the session (`cert.unfit`).

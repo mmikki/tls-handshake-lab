@@ -25,6 +25,7 @@ BROKEN = {
     "bad-signature": "the server's certificate isn't signed by the key of the issuer it names",
     "missing-intermediate": "the server sends its own certificate only",
     "untrusted-root": "the client trusts another root",
+    "revoked": "the server's certificate has been revoked by its issuer",
     "wrong-usage": "the server's certificate is for clients only, and it won't send it",
     "wrong-usage-sent": "the server's certificate is for clients only, and it sends it anyway",
 }
@@ -40,6 +41,12 @@ TRUSTS = {
     "": "the root (Lab Root)",
     "both": "the root (Lab Root) and Another Root",
     "intermediate": "the intermediate (Lab Intermediate) only, not the root above it",
+}
+# The lists of revoked certificates (CRLs) that the client has, one from each CA.
+LISTS = {
+    "": "none: it can't tell",
+    "new": "one from each CA, made an hour ago",
+    "old": "one from each CA, which ran out yesterday",
 }
 SERVER_TRUSTS = {
     "": "Lab Devices Root",
@@ -110,3 +117,4 @@ class Certificates:
     client_until: str = ""
     client_usage: str = ""  # one of CLIENT_USAGE
     client_key_usage: str = ""  # one of KEY_USAGE
+    lists: str = ""  # one of LISTS

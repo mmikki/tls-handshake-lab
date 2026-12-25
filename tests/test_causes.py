@@ -17,6 +17,8 @@ IN_BOTH = [
     ({"broken": "missing-intermediate"}, "client", "unknown_ca", "api.example: no issuer found"),
     ({"broken": "untrusted-root"}, "client", "unknown_ca", NO_ROOT),
     ({"broken": "wrong-usage-sent"}, "client", "unsupported_certificate", "api.example: another use"),
+    ({"broken": "revoked", "lists": "new"}, "client", "certificate_revoked", "api.example: revoked"),
+    ({"lists": "old"}, "client", "certificate_unknown", "Lab Intermediate: list out of date"),
     ({"broken": "wrong-usage"}, "server", "handshake_failure", "the server's own certificate isn't for this"),
     (DEMAND | {"client_cert": "expired"}, "server", "certificate_expired", "device-1: expired"),
     (DEMAND | {"client_cert": "untrusted"}, "server", "unknown_ca", "device-1: no issuer found"),

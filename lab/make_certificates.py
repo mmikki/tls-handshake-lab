@@ -38,6 +38,11 @@ def key_usage(usage: str, ca: bool) -> x509.KeyUsage:
     )  # fmt: skip
 
 
+def digest(signer) -> hashes.HashAlgorithm:
+    big = isinstance(signer, ec.EllipticCurvePrivateKey) and signer.key_size == 384
+    return hashes.SHA384() if big else hashes.SHA256()
+
+
 def certificate(name, key, issuer, signer, *, uses=None, says="", served=(), broken=None, first="", last=""):
     """A certificate for `key`, signed with `signer`; its own issuer when
     `issuer` is None. One without `uses`, which can be an empty list, is a CA.
@@ -73,8 +78,7 @@ def certificate(name, key, issuer, signer, *, uses=None, says="", served=(), bro
         builder = builder.add_extension(key_usage(says, uses is None), critical=True)
     if served:
         builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in served]), critical=False)
-    big = isinstance(signer, ec.EllipticCurvePrivateKey) and signer.key_size == 384
-    return builder.sign(signer, hashes.SHA384() if big else hashes.SHA256())
+    return builder.sign(signer, digest(signer))
 
 
 def pem_key(key) -> str:
@@ -91,6 +95,18 @@ def root(name: str, kind: str, **more) -> tuple:
 
 def pem(*certificates: x509.Certificate) -> str:
     return b"".join(c.public_bytes(serialization.Encoding.PEM) for c in certificates).decode()
+
+
+def revocation_list(issuer: x509.Certificate, signer, revoked: list[x509.Certificate], old: bool) -> str:
+    """A CA's list of the certificates that it has revoked. An `old` one ran out
+    yesterday, and is from before it revoked any."""
+    now, day = datetime.datetime.now(datetime.UTC), datetime.timedelta(days=1)
+    start, end = (now - 2 * day, now - day) if old else (now - day / 24, now + day)
+    builder = x509.CertificateRevocationListBuilder().issuer_name(issuer.subject).last_update(start).next_update(end)
+    for one in [] if old else revoked:
+        entry = x509.RevokedCertificateBuilder().serial_number(one.serial_number).revocation_date(start)
+        builder = builder.add_revoked_certificate(entry.build())
+    return builder.sign(signer, digest(signer)).public_bytes(serialization.Encoding.PEM).decode()
 
 
 def for_clients(wanted: Certificates) -> dict[str, str]:
@@ -112,13 +128,14 @@ def for_clients(wanted: Certificates) -> dict[str, str]:
 
 def make(wanted: Certificates) -> dict[str, str]:
     """Each file's name, and what is in it: ca.crt, which the client trusts,
-    for each host a chain and its key, which the server holds, and what
-    for_clients makes."""
+    for each host a chain and its key, which the server holds, what for_clients
+    makes, and ca.crl, the CAs' lists of revoked certificates, if the client has them."""
     issuer, signer = root(wanted.root_subject or "Lab Root", wanted.ca_key, says=wanted.ca_usage,
                           first=wanted.root_from, last=wanted.root_until)  # fmt: skip
     trusted = [] if wanted.broken == "untrusted-root" else [issuer]
     if wanted.broken == "untrusted-root" or wanted.trusts == "both":
         trusted.append(root("Another Root", wanted.ca_key)[0])
+    authorities = [(issuer, signer)]
     chain: list[x509.Certificate] = []  # the intermediates, the nearest to the server's own first
     for name in INTERMEDIATES[wanted.intermediates]:
         key = new_key(wanted.ca_key)
@@ -127,11 +144,14 @@ def make(wanted: Certificates) -> dict[str, str]:
         issuer = certificate(name, key, issuer, signer, says=wanted.ca_usage,
                              first=wanted.intermediate_from, last=wanted.intermediate_until)  # fmt: skip
         signer, chain = key, [issuer, *chain]
+        authorities.append((issuer, signer))
     files = {"ca.crt": pem(*(chain[:1] if wanted.trusts == "intermediate" else trusted))}
     if wanted.broken == "bad-signature":
         signer = new_key(wanted.ca_key)
     if wanted.broken == "missing-intermediate":
         chain = []
+
+    issued: list[x509.Certificate] = []
 
     def host(name: str, served: tuple[str, ...]) -> tuple[str, str]:
         key = new_key(wanted.key)
@@ -140,6 +160,7 @@ def make(wanted: Certificates) -> dict[str, str]:
         use = ExtendedKeyUsageOID.CLIENT_AUTH if wrong_use else ExtendedKeyUsageOID.SERVER_AUTH
         own = certificate(wanted.subject or name, key, issuer, signer, uses=roles(wanted.usage, use),
                           says=wanted.key_usage, served=served, broken=wanted.broken, first=wanted.valid_from, last=wanted.valid_until)  # fmt: skip
+        issued.append(own)
         return pem(own, *chain), pem_key(key)
 
     served = names_served(wanted.names, wanted.hosts)
@@ -149,6 +170,13 @@ def make(wanted: Certificates) -> dict[str, str]:
         made = dict.fromkeys(wanted.hosts, host("Lab Server", served[wanted.hosts[0]]))
     for name, (certificates, private) in made.items():
         files |= {f"{name}.crt": certificates, f"{name}.key": private}
+    if wanted.lists:
+        # The last CA signed the server's certificates, so it is the one that revokes them.
+        revoked = [[] for _ in authorities[1:]] + [issued if wanted.broken == "revoked" else []]
+        files["ca.crl"] = "".join(
+            revocation_list(*authority, those, wanted.lists == "old")
+            for authority, those in zip(authorities, revoked, strict=True)
+        )
     return files | for_clients(wanted)
 
 

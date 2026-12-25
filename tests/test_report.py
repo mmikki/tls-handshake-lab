@@ -123,6 +123,9 @@ def runs():
         for choices in (
             {"ca_usage": "other"},
             {"key_usage": "encipher"},
+            {"broken": "revoked", "lists": "new"},
+            {"lists": "old"},
+            {"lists": "new"},
             {"usage": "any", "key_usage": "both"},
             {"usage": "none", "root_until": "2020-01-01"},
             {"client_auth": "required", "client_cert": "good", "client_key_usage": "encipher"},

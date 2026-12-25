@@ -205,6 +205,39 @@ static void check_name(const mbedtls_x509_crt *crt, const char *subject, uint32_
               (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0 ? "another name" : "good");
 }
 
+static const mbedtls_x509_crl *revocation;
+
+void lab_lists(const mbedtls_x509_crl *lists)
+{
+    revocation = lists;
+}
+
+/* Mbed TLS looks at the list of a certificate's issuer, by its name, and
+ * passes over a certificate whose issuer has none. */
+static void check_revocation(const mbedtls_x509_crt *crt, const char *subject, const char *issuer, int depth,
+                             uint32_t flags)
+{
+    for (const mbedtls_x509_crl *list = revocation; list != NULL; list = list->next) {
+        char whose[256] = "", number[128] = "", found[384], wanted[192];
+        mbedtls_x509_dn_gets(whose, sizeof whose, &list->issuer);
+        if (list->version == 0 || strcmp(whose, issuer) != 0) {
+            continue;
+        }
+        const mbedtls_x509_time *a = &list->this_update, *b = &list->next_update;
+        snprintf(found, sizeof found, "the list of %s, from %04d-%02d-%02d %02d:%02d to %04d-%02d-%02d %02d:%02d", whose,
+                 a->year, a->mon, a->day, a->hour, a->min, b->year, b->mon, b->day, b->hour, b->min);
+        mbedtls_x509_serial_gets(number, sizeof number, &crt->serial);
+        snprintf(wanted, sizeof wanted, "looks for the number %s", number);
+        one_check(now(), subject, depth, "revocation", found, wanted,
+                  (flags & MBEDTLS_X509_BADCERT_REVOKED) != 0          ? "revoked"
+                  : (flags & MBEDTLS_X509_BADCRL_EXPIRED) != 0         ? "list out of date"
+                  : (flags & (MBEDTLS_X509_BADCRL_NOT_TRUSTED | MBEDTLS_X509_BADCRL_FUTURE | MBEDTLS_X509_BADCRL_BAD_MD |
+                              MBEDTLS_X509_BADCRL_BAD_PK | MBEDTLS_X509_BADCRL_BAD_KEY)) != 0 ? "list not trusted"
+                                                                                                : "good");
+        return;
+    }
+}
+
 /* The peer's own certificate, from the callback until its last checks. */
 static struct {
     int waiting;
@@ -286,6 +319,9 @@ static int on_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flag
     check_dates(crt, subject, depth, *flags);
     if (!top || (*flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) { /* of one that is trusted, only the dates matter */
         check_strength(crt, subject, depth, *flags);
+    }
+    if (!top) { /* the top one is trusted itself, or its issuer wasn't found */
+        check_revocation(crt, subject, issuer, depth, *flags);
     }
     if (depth == 0 && expected != NULL) {
         check_name(crt, subject, *flags);

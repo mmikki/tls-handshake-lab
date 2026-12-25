@@ -21,7 +21,7 @@ MESSAGES = {1: "ClientHello", 2: "ServerHello", 4: "NewSessionTicket", 5: "EndOf
             12: "ServerKeyExchange", 13: "CertificateRequest", 14: "ServerHelloDone", 15: "CertificateVerify",
             16: "ClientKeyExchange", 20: "Finished"}  # fmt: skip
 ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40: "handshake_failure", 41: "no_certificate",
-          42: "bad_certificate", 43: "unsupported_certificate", 45: "certificate_expired", 46: "certificate_unknown",
+          42: "bad_certificate", 43: "unsupported_certificate", 44: "certificate_revoked", 45: "certificate_expired", 46: "certificate_unknown",
           47: "illegal_parameter", 48: "unknown_ca", 50: "decode_error", 51: "decrypt_error", 70: "protocol_version", 80: "internal_error",
           109: "missing_extension", 112: "unrecognized_name", 115: "unknown_psk_identity", 116: "certificate_required",
           120: "no_application_protocol"}  # fmt: skip

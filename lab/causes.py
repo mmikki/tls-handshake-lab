@@ -22,7 +22,12 @@ CHECKS = {
         ("strength", "too weak"),
     },
     "certificate_expired": {("dates", "expired")},
-    "certificate_unknown": {("dates", "not valid yet")},
+    "certificate_revoked": {("revocation", "revoked")},
+    "certificate_unknown": {
+        ("dates", "not valid yet"),
+        ("revocation", "list out of date"),
+        ("revocation", "list not trusted"),
+    },
 }
 CHOSEN = {"protocol_version": "version", "no_application_protocol": "protocol", "handshake_failure": "cipher suite"}
 # What Mbed TLS's debug output says when a server passes over its own certificate.
