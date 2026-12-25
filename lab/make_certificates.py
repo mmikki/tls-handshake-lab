@@ -131,7 +131,8 @@ def for_clients(wanted: Certificates) -> dict[str, str]:
 def make(wanted: Certificates) -> dict[str, str]:
     """Each file's name, and what is in it: ca.crt, which the client trusts,
     for each host a chain and its key, which the server holds, what for_clients
-    makes, and ca.crl, the CAs' lists of revoked certificates, if the client has them."""
+    makes, ca.crl, the CAs' lists of revoked certificates, if the client has them, and
+    stolen-ca.crt and .key, a CA and those between it and the root, if its key is stolen."""
     issuer, signer = root(wanted.root_subject or "Lab Root", wanted.ca_key, says=wanted.ca_usage,
                           first=wanted.root_from, last=wanted.root_until)  # fmt: skip
     trusted = [] if wanted.broken == "untrusted-root" else [issuer]
@@ -148,6 +149,10 @@ def make(wanted: Certificates) -> dict[str, str]:
         signer, chain = key, [issuer, *chain]
         authorities.append((issuer, signer))
     files = {"ca.crt": pem(*(chain[:1] if wanted.trusts == "intermediate" else trusted))}
+    if wanted.stolen_ca:
+        whose = authorities[0 if wanted.stolen_ca == "root" else -1]
+        above = [] if wanted.stolen_ca == "root" else chain[1:]
+        files |= {"stolen-ca.crt": pem(whose[0], *above), "stolen-ca.key": pem_key(whose[1])}
     if wanted.broken == "bad-signature":
         signer = new_key(wanted.ca_key)
     if wanted.broken == "missing-intermediate":
@@ -174,7 +179,10 @@ def make(wanted: Certificates) -> dict[str, str]:
         files |= {f"{name}.crt": certificates, f"{name}.key": private}
     if wanted.lists:
         # The last CA signed the server's certificates, so it is the one that revokes them.
+        # The one before it signed its own.
         revoked = [[] for _ in authorities[1:]] + [issued if wanted.broken == "revoked" else []]
+        if wanted.broken == "revoked-intermediate":
+            revoked[-2] = [authorities[-1][0]]
         files["ca.crl"] = "".join(
             revocation_list(*authority, those, wanted.lists == "old")
             for authority, those in zip(authorities, revoked, strict=True)

@@ -1,13 +1,14 @@
 /* The lab's attacker in between: someone with a leaked pre-shared key (LES-9),
- * or with the stolen key of the server's certificate (LES-12), who is the server
- * to the client and the client to the server. One hello from the client, and
- * then it ends.
- *   lab-between PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH CRT KEY
+ * with the stolen key of the server's certificate (LES-12), or with a certificate
+ * that they made with a CA's stolen key (LES-14), who is the server to the client and
+ * the client to the server. One hello from the client, and then it ends.
+ *   lab-between PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH CRT KEY WHOSE
  * The first five are what it takes from the client, on PORT, and the next
  * seven where the server is and what it offers there. "-" is for none, or for
  * Mbed TLS's own list. PSK is the file of the key, and FRESH is with or
  * without: whether there is a fresh key exchange too, on both sides. CRT and
- * KEY are the server's own, for the client; the server gets no certificate.
+ * KEY are for the client, and WHOSE is server, if they are the server's own, or
+ * else made: lab/forger.py told of that. The server gets no certificate.
  * Two connections, each with its own keys: what comes in on one is decrypted,
  * read and changed, and encrypted again for the other. Every event of a
  * connection says as which side it is. */
@@ -32,7 +33,7 @@ typedef struct {
     const char *alpn[LAB_MAX_ALPN + 1];
 } side_t;
 
-static mbedtls_x509_crt stolen; /* the server's certificate, if they have its key */
+static mbedtls_x509_crt stolen; /* the server's certificate, if they have its key, or one like it */
 static mbedtls_pk_context stolen_key;
 
 /* As lab-client and lab-server set themselves up. */
@@ -148,8 +149,8 @@ static int ask(char **argv, const lab_psk *psk, char *answer, size_t size)
 
 int main(int argc, char **argv)
 {
-    if (argc != 17) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH CRT KEY\n", argv[0]);
+    if (argc != 18) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN SUITES GROUPS HOST PORT 1.2|1.3|1.3,1.2 SNI ALPN SUITES GROUPS PSK FRESH CRT KEY WHOSE\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -171,9 +172,11 @@ int main(int argc, char **argv)
             (ret = mbedtls_pk_parse_keyfile(&stolen_key, argv[16], NULL)) != 0) {
             return lab_fail("stolen certificate", ret);
         }
-        char subject[256];
-        mbedtls_x509_dn_gets(subject, sizeof subject, &stolen.subject);
-        lab_event("lab.stolen", "whose", "server", "subject", subject, NULL);
+        if (strcmp(argv[17], "server") == 0) {
+            char subject[256];
+            mbedtls_x509_dn_gets(subject, sizeof subject, &stolen.subject);
+            lab_event("lab.stolen", "whose", "server", "subject", subject, NULL);
+        }
         lab_overlook_usage(&stolen); /* whatever it says, they try */
     }
     mbedtls_net_context listener;

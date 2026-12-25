@@ -164,6 +164,21 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
         ("client", ONLY | {"stolen": "later"}),
         *(("", MUTUAL | {"stolen_client": how}) for how in ("posing", "revoked")),
         ("client", ONLY | {"client_cert": "expired", "stolen_client": "revoked"}),
+        *(
+            ("", {"stolen_ca": whose, **more})
+            for whose in ("intermediate", "root")
+            for more in ({}, {"lists": "new"}, {"trusts": "both"})
+        ),
+        ("stolen", MUTUAL | {"stolen_ca": "root"}),
+        ("lists", {"stolen_ca": "root", "lists": "old"}),
+        ("ca-usage", {"stolen_ca": "root", "ca_usage": "other"}),
+        ("", {"stolen_ca": "intermediate", "trusts": "intermediate"}),
+        ("stolen-ca", {"stolen_ca": "root", "trusts": "intermediate"}),
+        ("", {"stolen_ca": "root", "trusts": "intermediate", "checks": "nothing"}),
+        ("intermediate-dates", {"stolen_ca": "intermediate", "intermediate_until": "2020-01-01"}),
+        ("", {"stolen_ca": "root", "intermediate_until": "2020-01-01"}),
+        ("dates", {"stolen_ca": "root", "valid_until": "2020-01-01"}),
+        ("host", {"sni": "other.example", "stolen_ca": "root"}),
         ("host", {"sni": "other.example", "stolen": "between"}),
         ("", {"sni": "none", "checks": "no-name", "stolen": "between"}),
         ("host ciphers", {"sni": "other.example", "ciphers": "aes128", "server_ciphers": "aes256"}),

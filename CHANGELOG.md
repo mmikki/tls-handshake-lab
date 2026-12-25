@@ -10,7 +10,13 @@ All notable changes are listed here. The format follows
   Someone with the client's certificate and its key connects as the client, and the
   server can't tell. If the CA revokes the certificate, and the server gets its list,
   it refuses them.
-- The events have a new name, `lab.lists`, and `lab.stolen` a new field, `whose`.
+- **A CA's stolen key:** three lessons in a group of their own, and an option for
+  setups of your own. Someone in between has the key of the intermediate or the
+  root, and makes a certificate for the host. The client can't tell. If the root
+  has revoked the intermediate and the client has its list, it refuses them.
+- **A revoked intermediate** is a new mistake to choose.
+- The events have new names, `lab.lists` and `lab.forged`. `lab.stolen` has a new
+  field, `whose`, and so has `cert.unchecked` for a revoked certificate, `subject`.
   Their format is still version 1, and setups saved by 0.5.0 still load.
 
 ## [0.5.0] - 2026-12-25

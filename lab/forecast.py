@@ -67,7 +67,11 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
         found |= date_conflict("dates", "The server's certificate", setup["valid_from"], setup["valid_until"], today)
         if setup["trusts"] != "intermediate":  # or the client looks no higher
             found |= date_conflict("root-dates", "The root", setup["root_from"], setup["root_until"], today)
-        if setup["intermediates"] != "0":
+        if setup["trusts"] == "intermediate" and setup["stolen_ca"] == "root":
+            found["stolen-ca"] = (
+                "The client trusts the intermediate only. The attacker has the root's key, and what the root signs is nothing to this client."
+            )
+        if setup["intermediates"] != "0" and setup["stolen_ca"] != "root":  # who has the root's key needs no other
             what = "The intermediate" if setup["intermediates"] == "1" else "Each intermediate"
             days = (setup["intermediate_from"], setup["intermediate_until"])
             found |= date_conflict("intermediate-dates", what, *days, today)
@@ -84,9 +88,9 @@ def conflicts(setup: dict[str, str]) -> dict[str, str]:
         found["key-usage"] = (
             "The server's certificate doesn't let its key sign, and the server must sign. So Mbed TLS's server won't use it."
         )
-    if setup["client_auth"] == "required" and setup["stolen"] == "between":
+    if setup["client_auth"] == "required" and (setup["stolen"] == "between" or setup["stolen_ca"]):
         found["stolen"] = (
-            "The server demands a certificate from the client. The attacker has the server's key but not the client's, so the server "
+            "The server demands a certificate from the client. The attacker doesn't have the client's key, so the server "
             "refuses them, and the client gets no answer."
         )
     elif setup["client_auth"] == "required":
