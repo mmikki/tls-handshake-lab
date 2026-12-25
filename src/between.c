@@ -173,7 +173,7 @@ int main(int argc, char **argv)
         }
         char subject[256];
         mbedtls_x509_dn_gets(subject, sizeof subject, &stolen.subject);
-        lab_event("lab.stolen", "subject", subject, NULL);
+        lab_event("lab.stolen", "whose", "server", "subject", subject, NULL);
         lab_overlook_usage(&stolen); /* whatever it says, they try */
     }
     mbedtls_net_context listener;

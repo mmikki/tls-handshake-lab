@@ -110,8 +110,8 @@ def revocation_list(issuer: x509.Certificate, signer, revoked: list[x509.Certifi
 
 
 def for_clients(wanted: Certificates) -> dict[str, str]:
-    """devices.crt, the CAs whose clients the server trusts, and the client's
-    own certificate if it has one."""
+    """devices.crt, the CAs whose clients the server trusts, the client's own
+    certificate if it has one, and devices.crl if its CA has revoked that."""
     lab, another = root("Lab Devices Root", wanted.ca_key), root("Another Devices Root", wanted.ca_key)
     trusted = {"": [lab], "both": [lab, another], "another": [another]}[wanted.server_trusts]
     made = {"devices.crt": pem(*(issuer for issuer, _ in trusted))}
@@ -123,6 +123,8 @@ def for_clients(wanted: Certificates) -> dict[str, str]:
     own = certificate(wanted.client_subject or "device-1", key, issuer, signer, uses=roles(wanted.client_usage, use),
                       says=wanted.client_key_usage, served=tuple(filter(None, wanted.client_names.split(","))),
                       broken=wanted.client, first=wanted.client_from, last=wanted.client_until)  # fmt: skip
+    if wanted.client_revoked:
+        made["devices.crl"] = revocation_list(issuer, signer, [own], old=False)
     return made | {"device.crt": pem(own), "device.key": pem_key(key)}
 
 

@@ -1,6 +1,6 @@
 /* The lab's server: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK FRESH UNNAMED EARLY NAME CRT KEY [NAME CRT KEY]...
+ *   lab-server PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK FRESH UNNAMED EARLY LISTS NAME CRT KEY [NAME CRT KEY]...
  * Each NAME is a virtual host with its own certificate. SNI chooses among
  * them; the first is the default, for a client that sends no name. AUTH is no,
  * optional or required: whether the client is asked for a certificate, which
@@ -18,7 +18,9 @@
  * EARLY is whether the server takes a request as early data (TLS 1.3): no; take;
  * refuse, where it no longer does on the second connection; replay, where a third
  * connection comes, from someone who sends the client's first messages again; or
- * replay-once, the same, but the server takes each ticket only once. */
+ * replay-once, the same, but the server takes each ticket only once. LISTS is a
+ * file with the clients' CA's list of revoked certificates (CRL), which the
+ * server gets before the second connection, or "-". */
 #include "lab.h"
 
 #include <signal.h>
@@ -280,8 +282,8 @@ static int answer_one(mbedtls_net_context *listener, const mbedtls_ssl_config *c
 
 int main(int argc, char **argv)
 {
-    if (argc < 17 || (argc - 14) % 3 != 0 || (argc - 14) / 3 > MAX_HOSTS) {
-        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK FRESH UNNAMED EARLY NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
+    if (argc < 18 || (argc - 15) % 3 != 0 || (argc - 15) / 3 > MAX_HOSTS) {
+        fprintf(stderr, "usage: %s PORT 1.2|1.3|1.3,1.2 ALPN[,ALPN] SUITES GROUPS AUTH CLIENT_CA TICKETS USAGE PSK FRESH UNNAMED EARLY LISTS NAME CRT KEY [NAME CRT KEY]...\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -301,7 +303,7 @@ int main(int argc, char **argv)
     if (ret != 0) {
         return lab_fail("config", ret);
     }
-    for (int i = 14; i < argc; i += 3) {
+    for (int i = 15; i < argc; i += 3) {
         host_t *h = &hosts[n_hosts++];
         h->name = argv[i];
         mbedtls_x509_crt_init(&h->crt);
@@ -343,6 +345,8 @@ int main(int argc, char **argv)
         return lab_fail("config", ret);
     }
     lab_observe_conf(&conf, 4);
+    mbedtls_x509_crl lists;
+    mbedtls_x509_crl_init(&lists);
     mbedtls_ssl_ticket_context tickets;
     mbedtls_ssl_ticket_init(&tickets);
     int again = strcmp(argv[8], "none") != 0;
@@ -388,8 +392,19 @@ int main(int argc, char **argv)
             mbedtls_ssl_conf_early_data(&conf, MBEDTLS_SSL_EARLY_DATA_DISABLED);
             lab_event("lab.no_early_data", NULL);
         }
-        if ((ret = answer_one(&listener, &conf)) != 0) {
-            return ret;
+        if (strcmp(argv[14], "-") != 0) {
+            if ((ret = mbedtls_x509_crl_parse_file(&lists, argv[14])) != 0) {
+                return lab_fail("lists", ret);
+            }
+            mbedtls_ssl_conf_ca_chain(&conf, &client_ca, &lists);
+            lab_lists(&lists);
+            char issuer[256];
+            mbedtls_x509_dn_gets(issuer, sizeof issuer, &lists.issuer);
+            lab_event("lab.lists", "issuer", issuer, NULL);
+        }
+        ret = answer_one(&listener, &conf);
+        if (ret != 0 && strcmp(argv[8], "again") != 0) {
+            return ret; /* or it has refused someone else, and its own client is served */
         }
         if (replayed) {
             lab_event("lab.reconnect", NULL);

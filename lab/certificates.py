@@ -118,3 +118,4 @@ class Certificates:
     client_usage: str = ""  # one of CLIENT_USAGE
     client_key_usage: str = ""  # one of KEY_USAGE
     lists: str = ""  # one of LISTS
+    client_revoked: bool = False  # whether its CA has a list with the client's certificate on it

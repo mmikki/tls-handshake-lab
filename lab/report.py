@@ -127,7 +127,7 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return (
             f"{'certificate' if e['skipped'] == 'everything' else 'name'} not checked",
             f"it is for {e['names']}",
-            bool(e.get("side")),  # an attacker in between knows whom they connect to
+            e["program"] == ATTACKER or bool(e.get("side")),  # they know whom they connect to
         )
     if kind == "lab.reconnect" and e["program"] == "client":
         return "connects again", WITH[e["with"]], True
@@ -147,7 +147,9 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     if kind == "lab.leaked":
         return f"gets the key for {e['identity']}", f"{e['key'][:16]}\u2026", True
     if kind == "lab.stolen":
-        return "gets the server's key", f"for {e['subject']}", True
+        return f"gets the {e['whose']}'s key", f"for {e['subject']}", True
+    if kind == "lab.lists":
+        return "gets a new list", f"of what {e['issuer']} has revoked", True
     if kind == "wire.opened":
         return f"reads the {'request' if e['sender'] == 'client' else 'answer'}", e["text"], False
     if kind == "wire.sealed":
@@ -225,7 +227,11 @@ def for_the_lab(model: dict) -> dict:
     got_it = any(s["record"]["attributes"].get("event") in ("lab.leaked", "lab.stolen") for s in model["steps"])
     stolen = any(s["record"]["attributes"].get("event") == "lab.stolen" for s in model["steps"])
     on_the_path = "on the path, and gets the key later" if got_it else "on the path, without keys"
-    if any((s["source"], s["record"]["attributes"].get("event")) == (ATTACKER, "lab.psk") for s in model["steps"]):
+    if any(
+        (s["source"], s["record"]["attributes"].get("event")) == (ATTACKER, "lab.psk")
+        or s["record"]["attributes"].get("whose") == "client"
+        for s in model["steps"]
+    ):
         on_the_path = "with the client's key"
     if any(s["record"]["attributes"].get("side") for s in model["steps"]):
         on_the_path = f"in between, with the {'server' if stolen else 'client'}'s key"
@@ -282,13 +288,15 @@ def told_of(
     told = [m for program in PEERS for m in messages(timeline, program)]
     posed = posing(timeline)
     attack = POSING if posed else ATTACK
+    by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
+    poses = explain.POSES if by_key else explain.POSES_BY_CERTIFICATE
 
     def explained(program: str, how, e: dict, *more: object) -> dict | None:
         """An attacker with the client's key does what a client does, and is explained as one."""
-        if not posed or program != ATTACKER or e.get("event") == "lab.psk":
+        if not posed or program != ATTACKER or e.get("event") in ("lab.psk", "lab.stolen", "cert.unchecked"):
             return how(e, *more)
         about = how({**e, "program": "client"}, *more)
-        return about and {**about, "text": f"{explain.POSES}\n\n{about['text']}"}
+        return about and {**about, "text": f"{poses}\n\n{about['text']}"}
 
     early = {m["connection"] for m in told if m["message"] == "ClientHello" and "early_data" in m["fields"]}
     offered = {m["connection"]: m["fields"].get("versions", "") for m in told if m["message"] == "ClientHello"}
@@ -302,14 +310,13 @@ def told_of(
     hosts = hosts or served(timeline)
     refused = any(e["event"] == "tls.no_alpn" for e in timeline)  # a client without ALPN
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
-    by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, _, event) in zip(told, steps, strict=True):
         fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
                   "no_version": tls is None, "early_offered": m["connection"] in early, "hosts": hosts, "refused": refused, "struck": struck}  # fmt: skip
         who, name = sender(m), event["message"]
         if posed and who == ATTACKER:
             about = explain.message(name, "client", fields, tls13)
-            event["about"] = about and {**about, "text": f"{explain.POSES}\n\n{about['text']}"}
+            event["about"] = about and {**about, "text": f"{poses}\n\n{about['text']}"}
         else:
             event["about"] = explain.message(name, who, fields, tls13)
     asked = {m["connection"] for m in told if m["message"] == "CertificateRequest"}
@@ -328,7 +335,7 @@ def told_of(
         if e["event"] == "lab.reconnect":
             connection[e["program"]] += 1
         if (e["program"], connection[e["program"]]) == ("server", attack):
-            e = {**e, "attacked": "posing" if posed else "copy"}
+            e = {**e, "attacked": ("posing" if by_key else "certificate") if posed else "copy"}
         if attacked:
             e = {**e, "attacked": attacked}
         if e["event"] == "app.request" and e.get("early"):

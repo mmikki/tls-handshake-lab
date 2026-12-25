@@ -47,7 +47,7 @@ def orders(timeline: list[dict]) -> str:
 
 
 def leaked(timeline: list[dict]) -> str:
-    """What someone could do who got the pre-shared key, or that of the server's certificate."""
+    """What someone could do who got the pre-shared key, or that of a certificate."""
     if between(timeline):
         read = {e["side"] for e in timeline if (e["program"], e["event"]) == (ATTACKER, "app.answer")}
         if "server" in read:

@@ -69,7 +69,7 @@ wrong; `problems` is the same in words.
 | `wire.changed` | `sender`, `what`, `was`, `now` | Someone on the path changed a record that the `client` or the `server` sent, and passed it on: the client's `offer` of TLS 1.3, or the server's `mark`. `was` and `now` are the record before and after, as on the wire. What they pass on unchanged has no event |
 | `wire.recorded` | `records` | The attacker has a recording of the whole connection, from both sides: so many TLS records |
 | `lab.leaked` | `identity`, `key` | The attacker has got the pre-shared key, after the connection was over, and the name it goes by |
-| `lab.stolen` | `subject` | The attacker has the private key of the server's certificate, and the certificate, which is for `subject`: before the client connects, or after the connection was over if they only recorded it |
+| `lab.stolen` | `whose`, `subject` | The attacker has the private key of a certificate, and the certificate, which is for `subject`. `whose` is `server`: before the client connects, or after the connection was over if they only recorded it. Or `client`: once the server has served the client. Only the lab knows that one, so `lab/run.py` adds it |
 | `wire.opened` | `sender`, `text` | The attacker made the keys from the pre-shared key and the recording, and read the data in a record that the `client` or the `server` sent |
 | `wire.sealed` | `sender`, `records` | A record of `sender`'s doesn't open, so the attacker stops. `records` is how many are left, with that one |
 
@@ -86,6 +86,7 @@ ends with `lab.done` all the same.
 | `lab.started` | `format`, `mbedtls` | The program has begun. `format` is a number, the version of this format, and `mbedtls` the release that it was built with, such as `4.1.2`. An attacker without TLS has no `mbedtls` |
 | `lab.listening` | `port`, `hosts` | The server is ready for the client. `hosts` are the names it serves, its default first. An attacker whom the client connects to says it too, without `hosts` |
 | `lab.psk` | `identity`, `key` | This side has a pre-shared key, and the name it goes by. If the attacker says so, they have the client's, and use it: as the client, or in between |
+| `lab.lists` | `issuer` | The server has got a list of revoked certificates from the clients' CA, `issuer`, and looks at it from now on |
 | `lab.forgot` | | The server has emptied its memory of TLS 1.2's sessions |
 | `lab.no_early_data` | | The server takes no early data from now on, though it did when it gave its ticket |
 | `lab.reconnect` | `with` | This side goes on to the second connection, or the server to one for the attacker: the third, or the second if they connect as the client. The client says what it has to go on from: `ticket`, `session id` or `nothing`. The server's has no field |

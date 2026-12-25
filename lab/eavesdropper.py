@@ -213,7 +213,7 @@ def main() -> None:
         key = load_pem_private_key(given["key"].encode(), None)
         if key.public_key() != certificate.public_key():
             sys.exit("The key isn't that of the certificate.")
-        tell("lab.stolen", subject=certificate.subject.rfc4514_string())
+        tell("lab.stolen", whose="server", subject=certificate.subject.rfc4514_string())
     else:
         tell("lab.leaked", identity=given["identity"], key=given["key"])
     listener = Listener(None if "certificate" in given else bytes.fromhex(given["key"]))

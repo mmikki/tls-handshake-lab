@@ -21,6 +21,7 @@ RUNS = (  # between them, every event but lab.text, a program's plain output, an
     {"psk": "same", "leak": "between"},
     {"stolen": "between"},
     {"stolen": "later"},
+    {"client_auth": "required", "client_cert": "good", "stolen_client": "revoked"},
     {"alpn": "none", "no_alpn": "refuse"},
     {"tls": "1.2", "resume": "id-lost"},
     {"resume": "yes", "early": "refused"},
