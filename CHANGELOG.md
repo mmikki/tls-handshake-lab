@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+Three things that a client or a server notices, or doesn't: a certificate that
+its CA has taken back, someone on the path who tries to force an older TLS, and
+a copy of early data that comes too late.
+
 - **Revoked certificates:** three lessons, a mistake to choose for the server's
   certificate, and an option for what the client has. A client notices only if it
   has the CA's list of revoked certificates (CRL), and if that list has run out, it
@@ -21,6 +27,9 @@ All notable changes are listed here. The format follows
 - **Corrected:** where the server takes each ticket only once, the page said of
   the attacker's failed handshake that the server had read the early data. It
   hadn't.
+- The events have two new names, `wire.waits` and `wire.changed`, and new values:
+  the check `revocation` with its results, and `skipped: revocation`. Their format
+  is still version 1, and setups saved by 0.3.0 still load.
 
 ## [0.3.0] - 2026-12-24
 
