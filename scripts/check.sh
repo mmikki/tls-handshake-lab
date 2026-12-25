@@ -5,7 +5,7 @@
 #   scripts/check.sh lint       only this
 #   lint      ruff, for style and format
 #   tests     builds the image, and runs every test on it, one per processor
-#             at a time
+#             at a time, with Podman's storage in memory if it can be
 #   upstream  Mbed TLS with the lab's patches but without its events is, byte
 #             for byte, Mbed TLS without the patches (TLS-10)
 # Each step's output is in build/check-<step>.log.
@@ -17,9 +17,33 @@ step_lint() {
     "$tools/bin/ruff" check --no-cache lab tests && "$tools/bin/ruff" format --no-cache --check lab tests
 }
 
+# Podman writes to its storage for each container, and the tests start about two
+# thousand: on a disk, most of their time can go to that. So they get a storage
+# of their own in memory, with only the lab's image (some 130 MB).
+image=tls-handshake-lab-unsafe
+memory=/dev/shm/$image-$(id -u)-$(pwd | cksum | cut -d ' ' -f 1) # one for each clone
+
+in_memory() { # whether it is there and a container starts from it
+    forget && mkdir -m 700 "$memory" || return 1
+    printf '[storage]\ndriver = "overlay"\ngraphroot = "%s/root"\nrunroot = "%s/run"\n' "$memory" "$memory" >"$memory/storage.conf"
+    podman save --quiet "$image" | CONTAINERS_STORAGE_CONF=$memory/storage.conf podman load --quiet &&
+        CONTAINERS_STORAGE_CONF=$memory/storage.conf podman run --rm --pull never --network none --log-driver none "$image" true
+}
+
+forget() { # as root of Podman's user namespace, whose users own some of the files
+    [ ! -e "$memory" ] || env -u CONTAINERS_STORAGE_CONF podman unshare rm -rf "$memory"
+}
+
 step_tests() {
-    scripts/setup.sh &&
-        PYTHONPATH=$tools PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -n auto
+    scripts/setup.sh || return 1
+    trap forget EXIT
+    trap 'exit 130' INT TERM
+    if in_memory; then
+        export CONTAINERS_STORAGE_CONF="$memory/storage.conf"
+    else
+        echo "No storage in memory: the tests use Podman's ordinary one."
+    fi
+    PYTHONPATH=$tools PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -n auto
 }
 
 # The checksums of the libraries and headers of one build.
