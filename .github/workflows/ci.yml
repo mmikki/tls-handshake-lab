@@ -25,9 +25,17 @@ jobs:
           persist-credentials: false
       - run: scripts/check.sh lint
 
-  tests:
+  # The tests take the longest, so three machines run a third of them each.
+  tests-part:
+    name: tests ${{ matrix.part }}/3
+    strategy:
+      fail-fast: false # a failure in one part says nothing of the others
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      LAB_PART: ${{ matrix.part }}/3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,12 +48,24 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: runs
+          name: runs-${{ matrix.part }}
           path: |
             build/check-tests.log
             build/test-runs/*/events.jsonl
           if-no-files-found: ignore
           retention-days: 14
+
+  # What a pull request must pass: all of the parts. It always runs, as GitHub
+  # takes a required job that was skipped for one that passed.
+  tests:
+    needs: tests-part
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          PARTS: ${{ needs.tests-part.result }}
+        run: echo "The parts of the tests, together - $PARTS" && [ "$PARTS" = success ]
 
   upstream:
     runs-on: ubuntu-24.04

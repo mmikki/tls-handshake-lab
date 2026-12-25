@@ -3,7 +3,7 @@
 ## Checks
 
 `scripts/check.sh` runs what a pull request must pass: the style, every test,
-and that the patches change nothing in Mbed TLS but the events. It takes about
+and that the patches change nothing in Mbed TLS but the events. It takes three to
 five minutes. The tests need Python's `cryptography` on the host; the lab doesn't.
 
 Tests that look at the same setup share one run of it. A test that changes the
@@ -17,6 +17,9 @@ for each. So `scripts/check.sh` gives them a storage of their own in memory, in
 `/dev/shm`, with a copy of the image (about 130 MB), and deletes it afterwards. If
 that can't be made, they use Podman's ordinary one, and the check says so.
 `podman ps` doesn't show the containers of the storage in memory.
+
+CI runs the tests on three machines, a third on each: `LAB_PART=2/3` in the
+environment runs the second third. The job `tests` passes only if all three do.
 
 ## Versions
 
