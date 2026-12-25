@@ -32,6 +32,23 @@ def pytest_sessionfinish(session, exitstatus):
         shutil.rmtree(RUNS, ignore_errors=True)
 
 
+def part_of(items, part):
+    """Those of the tests that are in this part, such as 2/3: every third, from
+    the second. In turns, as tests of a kind follow each other and take as long."""
+    number, _, count = part.partition("/")
+    if not (number.isdecimal() and count.isdecimal() and 1 <= int(number) <= int(count)):
+        raise pytest.UsageError(f"LAB_PART is {part!r}, and not a part such as 2/3.")
+    return items[int(number) - 1 :: int(count)]
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI has several machines, and runs a part of the tests on each."""
+    if part := os.environ.get("LAB_PART"):
+        kept = part_of(items, part)
+        config.hook.pytest_deselected(items=[item for item in items if item not in set(kept)])
+        items[:] = kept
+
+
 def find(timeline, event, program):
     return [e for e in timeline if e["event"] == event and e["program"] == program]
 

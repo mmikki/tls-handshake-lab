@@ -13,7 +13,7 @@ is missing):
   meets one updates its status and evidence there.
 - **Its checks:** `scripts/check.sh` runs on the host and starts the
   containers itself; CI runs its steps `lint`, `tests` and `upstream` as
-  jobs of those names. Each step's output goes to `build/check-<step>.log`.
+  jobs of those names (`tests` in three parts). Each step's output goes to `build/check-<step>.log`.
 - **A patch to Mbed TLS** changes no decision the library makes, compiles
   to nothing without `MBEDTLS_LAB_EVENTS`, and says at its top why the
   library's own output wasn't enough (TLS-2).
