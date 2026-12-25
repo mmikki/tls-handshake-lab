@@ -204,7 +204,7 @@ LESSONS = {
 
 
 def test_every_lesson_is_checked():
-    assert list(LESSONS) == [title for title, _, _ in PRESETS]
+    assert sorted(LESSONS) == sorted(title for title, _, _ in PRESETS)
 
 
 @pytest.mark.parametrize("title, about, choices", PRESETS, ids=[p[0] for p in PRESETS])

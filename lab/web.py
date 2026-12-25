@@ -37,8 +37,8 @@ from scenario import (
     CLIENT,
     DEFAULTS,
     DEVICE,
+    LESSONS,
     MOST_BYTES,
-    PRESETS,
     SERVER,
     Choice,
     checked,
@@ -60,11 +60,14 @@ body { margin: 0; background: var(--bg); color: var(--ink);
 main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 56px; }
 h1 { font-size: 26px; margin: 0; } h2 { font-size: 17px; margin: 0 0 10px; }
 header p { margin: 4px 0 24px; color: var(--muted); }
-.presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 10px; margin-bottom: 28px; }
+.presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 10px; }
+.lessons { margin-bottom: 28px; } .lessons h3 { font-size: 15px; margin: 18px 0 0; } .lessons p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 .presets a { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
   color: inherit; text-decoration: none; }
 .presets a:hover, .presets a[aria-current] { border-color: var(--accent); background: var(--tint); }
 .presets strong { display: block; color: var(--accent); } .presets span { color: var(--muted); font-size: 13px; }
+.lesson { margin-bottom: 16px; padding: 12px 16px 14px; background: var(--tint); border-left: 4px solid var(--accent); }
+.lesson h3, .lesson p { margin: 0; } .lesson button { margin-top: 12px; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 fieldset { min-width: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
 legend { float: left; width: 100%; font-weight: 600; font-size: 17px; margin-bottom: 8px; } legend + * { clear: both; }
@@ -125,7 +128,7 @@ def warning(problems: dict[str, str]) -> str:
     reasons = "".join(f"<li>{html.escape(why)}</li>" for why in problems.values())
     return (
         f'<section class="warned" id="warned" aria-labelledby="warned-title"><h2 id="warned-title">This setup can\'t work</h2>'
-        f"<ul>{reasons}</ul><p>Change it above, or run it anyway to see where the handshake fails, and how.</p>"
+        f"<ul>{reasons}</ul><p>Change it, or run it anyway to see where the handshake fails, and how.</p>"
         f'<input type="hidden" name="warned" value="{",".join(problems)}"></section>'
     )
 
@@ -170,7 +173,8 @@ def field(name: str, choice: Choice, chosen: str) -> str:
 
 
 def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) -> str:
-    presets, kept, beside = "", "", ""
+    presets, kept, beside, lesson = "", "", "", ""
+    problems = warning(foreseen(setup, in_both))
     both = '<button class="second" name="both" value="tls">Run it in TLS 1.2 and 1.3, side by side</button>'
     if against:
         both = ""  # one comparison at a time
@@ -179,13 +183,25 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
             '<p class="against">The next run is shown <strong>beside the one before it</strong>. Change what you want to '
             f'compare, or pick a lesson. <a href="/{html.escape(query(setup))}">Run it on its own instead</a></p>'
         )
-    for title, about, changes in PRESETS:
-        preset = DEFAULTS | changes
-        current = ' aria-current="true"' if preset == setup else ""
-        presets += (
-            f'<a href="/{html.escape(query(preset, against))}"{current}><strong>{html.escape(title)}</strong>'
-            f"<span>{html.escape(about)}</span></a>"
-        )
+    for group, matter, lessons in LESSONS:
+        presets += f'<h3>{html.escape(group)}</h3><p>{html.escape(matter)}</p><div class="presets">'
+        for title, about, changes in lessons:
+            preset = DEFAULTS | changes
+            current = ""
+            if preset == setup:
+                current = ' aria-current="true"'
+                # What the page has to say of it comes with the button (CFG-8), if this is the button that was pressed.
+                here, problems = ("", problems) if in_both else (problems, "")
+                lesson = (
+                    f'<section class="lesson" aria-labelledby="lesson"><h3 id="lesson">{html.escape(title)}</h3>'
+                    f"<p>{html.escape(about)}</p>{here}<button>Run this lesson</button> "
+                    "<small>Or change something in it first.</small></section>"
+                )
+            presets += (
+                f'<a href="/{html.escape(query(preset, against))}#setup"{current}><strong>{html.escape(title)}</strong>'
+                f"<span>{html.escape(about)}</span></a>"
+            )
+        presets += "</div>"
 
     def fields(choices: dict[str, Choice]) -> str:
         return "".join(field(name, choice, setup[name]) for name, choice in choices.items())
@@ -194,15 +210,15 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
         "TLS handshake lab",
         f"""<main><header><h1>TLS handshake lab</h1>
 <p>Set up a client and a server, run a real handshake between them, and read what each step does and why.</p></header>{beside}
-<h2>Start from a lesson</h2><nav class="presets" aria-label="Lessons">{presets}</nav>
-<form method="post" action="/run">{kept}<h2>The setup</h2>
+<h2>Start from a lesson</h2><nav class="lessons" aria-label="Lessons">{presets}</nav>
+<form method="post" action="/run">{kept}<h2 id="setup">The setup</h2>{lesson}
 <div class="sides"><fieldset><legend>Client</legend>{fields(CLIENT)}</fieldset>
 <fieldset><legend>Server</legend>{fields(SERVER)}</fieldset></div>
 <fieldset class="both"><legend>The server's certificate</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
 <fieldset class="both"><legend>The CAs above it</legend><div class="sides">{fields(AUTHORITIES)}</div></fieldset>
 <fieldset class="both"><legend>The client's certificate, if it has one</legend><div class="sides">{fields(DEVICE)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
-{warning(foreseen(setup, in_both))}<button>Run the handshake</button> {both}
+{problems}<button>Run the handshake</button> {both}
 <small>It takes a few seconds: a container starts for each side, they talk, and are removed.</small></form>
 <form class="open" method="post" action="/open" enctype="multipart/form-data">
 <label for="file">Or open a setup you saved</label><input type="file" id="file" name="file" accept=".json" required>
