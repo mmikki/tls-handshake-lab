@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from messages import messages
 from report import for_the_lab, sequence
 from scenario import checked
+from test_own import dates
 
 MIDDLE, ROOT = {"stolen_ca": "intermediate"}, {"stolen_ca": "root"}
 REVOKED = {"broken": "revoked-intermediate", "lists": "new"}
@@ -51,8 +52,8 @@ def test_the_certificate_says_the_same_and_has_another_key_number_and_signature(
     made, *above = certificates(directory / "leaked" / "made.crt")
     real, *chain = certificates(directory / "certs" / "api.example.crt")
     issuer = certificates(directory / "certs" / "stolen-ca.crt")[0]
-    for what in ("subject", "extensions", "not_valid_before_utc", "not_valid_after_utc"):
-        assert list(getattr(made, what)) == list(getattr(real, what)) if what == "extensions" else getattr(made, what) == getattr(real, what)  # fmt: skip
+    assert made.subject == real.subject and dates(made) == dates(real)
+    assert list(made.extensions) == list(real.extensions)
     made.verify_directly_issued_by(issuer)
     assert made.public_key() != real.public_key() and made.serial_number != real.serial_number
     assert type(made.public_key()) is type(real.public_key())
