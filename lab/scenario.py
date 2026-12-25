@@ -424,6 +424,16 @@ BOTH = {
             "between": "someone on the path has the key, and stands between the two",
         },
     ),
+    "stolen_client": Choice(
+        "The key of the client's certificate is stolen",
+        "A device is easier to get at than a server: it may be stolen, sold or thrown away with its key still in it. The server "
+        "must ask the client for a certificate. A CA can revoke that one too, but the server must have its list.",
+        {
+            "": "no",
+            "posing": "someone gets the key, and connects as the client",
+            "revoked": "the same, but the CA revokes the certificate first, and the server gets its list",
+        },
+    ),
     "path": Choice(
         "Someone on the path",
         "Whoever runs a network between the two can change what passes. The first messages are in the clear, so they can try "
@@ -538,6 +548,10 @@ LESSONS = [
          {"client_auth": "required", "client_cert": "good"}),
         ("A client without a certificate", "The server demands one. In TLS 1.3 the client believes it is connected, and then isn't.",
          {"client_auth": "required"}),
+        ("The device's key, in other hands", "Someone else has the client's certificate and key, and connects after it. The server greets them as the device.",
+         {"client_auth": "required", "client_cert": "good", "stolen_client": "posing"}),
+        ("The device's key, revoked in time", "The same, but first the CA revokes the certificate, and the server gets its list. It refuses them.",
+         {"client_auth": "required", "client_cert": "good", "stolen_client": "revoked"}),
     ]),
     ("Connecting again", "The two have met before, and can leave out part of the handshake.", [
         ("Connect again, for less", "The second connection shows a ticket from the first, and skips the certificates.",
@@ -652,6 +666,14 @@ def checked(given: dict) -> dict[str, str]:
     if setup["stolen"] and (setup["psk"] or setup["resume"] or setup["path"]):
         raise ValueError(
             "The lab shows a stolen key with certificates, a single connection and one attacker: leave out the pre-shared key and whoever else is on the path, and don't connect again."
+        )
+    if setup["stolen_client"] and not (setup["client_cert"] and setup["client_auth"] == "required"):
+        raise ValueError(
+            "The key of the client's certificate is of use only if the client has one, and the server demands it: choose both."
+        )
+    if setup["stolen_client"] and (setup["resume"] or setup["path"] or setup["stolen"]):
+        raise ValueError(
+            "The lab shows the client's stolen key with a single connection of the client's and one attacker: leave out whoever else is there, and don't connect again."
         )
     if setup["path"] and (setup["psk"] or setup["resume"]):
         raise ValueError(

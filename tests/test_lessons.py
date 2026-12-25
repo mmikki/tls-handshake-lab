@@ -130,6 +130,15 @@ LESSONS = {
         {ALERTS: "no_certificate, from the server; bad_record_mac, from the client"},
         lambda t: find(t, "tls.connected", "client") and not find(t, "tls.connected", "server"),
     ),
+    "The device's key, in other hands": (
+        WORKED | {LEAKED: "posing as the client"},
+        lambda t: find(t, "app.answer", "attacker")[0]["text"] == answers(t)[0] and '"client":"CN=device-1"' in answers(t)[0],
+    ),
+    "The device's key, revoked in time": (
+        WORKED | {LEAKED: "nothing"},
+        lambda t: [e["result"] for e in find(t, "cert.check", "server") if e["check"] == "revocation"] == ["revoked"]
+        and find(t, "lab.stolen", "attacker") and not find(t, "app.answer", "attacker"),
+    ),
     "Connect again, for less": (WORKED | {CHECKED: "0"}, lambda t: len(answers(t)) == 2),
     "A ticket nobody can open": (WORKED, lambda t: len(answers(t)) == 2 and find(t, "lab.ticket_key", "server")),
     "A request sent at once": (

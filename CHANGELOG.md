@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **A client's stolen key:** two lessons, and an option for setups of your own.
+  Someone with the client's certificate and its key connects as the client, and the
+  server can't tell. If the CA revokes the certificate, and the server gets its list,
+  it refuses them.
+- The events have a new name, `lab.lists`, and `lab.stolen` a new field, `whose`.
+  Their format is still version 1, and setups saved by 0.5.0 still load.
+
 ## [0.5.0] - 2026-12-25
 
 What a stolen private key is good for, and lessons that are easier to find and

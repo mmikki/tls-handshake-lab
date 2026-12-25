@@ -509,6 +509,7 @@ def struck_out(name: str, sender: str, f: dict) -> tuple | None:
 
 POSES = "This is the attacker, who runs an ordinary TLS client with the leaked key. What is said of the client here goes for them."
 SERVES = "This is the attacker, who is the server on this connection, with the leaked key. What is said of the server here goes for them."
+POSES_BY_CERTIFICATE = "This is the attacker, who runs an ordinary TLS client with the client's certificate and its stolen key. What is said of the client here goes for them."
 # Whom an attacker in between is, on the connection where they are that side.
 WHO = {
     "between": {"server": SERVES, "client": POSES},
@@ -813,7 +814,7 @@ def certificate_check(e: dict) -> dict:
                 "revoked": "The number is there, so the certificate doesn't count any more, whatever else is right about it.",
                 "list out of date": "But the list has run out. The certificate may have been revoked since, so Mbed TLS refuses it.",
             }.get(e["result"], "But the list isn't one that Mbed TLS can rely on.")
-            + "\n\nThe list comes from the CA, not in the handshake, so a client has to fetch it beforehand, and again before it "
+            + f"\n\nThe list comes from the CA, not in the handshake, so the {checker} has to fetch it beforehand, and again before it "
             "runs out. If it has none from a certificate's issuer, Mbed TLS leaves this check out and says nothing.",
             (5280, "3.3"), (5280, "5.1.2.5" if e["result"] == "list out of date" else "5.1.2.6"), (5280, "6.3"),
         )  # fmt: skip
@@ -1118,6 +1119,22 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "they recorded it. A fresh key exchange would have prevented this.",
             *([(8446, "2.2"), (8446, "E.1")] if tls13 else [(4279, "7.1")]),
         )  # fmt: skip
+    if kind == "lab.stolen" and e["whose"] == "client":
+        return about(
+            f"Someone else has got hold of the client's certificate, for {e['subject']}, and its private key: from a device that was stolen, sold or thrown away. In "
+            "the lab they get these two files and nothing else. They need nothing else: what a client offers, anyone can read in its hello.\n\nThe certificate "
+            "is no secret by itself. In TLS 1.2 anyone on the path can read it, but without the key it is of no use.",
+            (8446, "4.4.3") if tls13 else (5246, "7.4.8"),
+        )  # fmt: skip
+    if kind == "lab.lists":
+        return about(
+            f"Someone has noticed that the client's key was stolen, and told the CA, {e['issuer']}. It has revoked the certificate, and the server now has its new list. "
+            "All of this takes time, and until the server has the list, the thief gets in.\n\nThe list says which certificate, not who shows it. So "
+            "the real device would be refused from now on too, and needs a new key and a new certificate.",
+            (5280, "3.3"), (5280, "5.1.2.6"),
+        )  # fmt: skip
+    if kind == "cert.unchecked" and e["program"] == "attacker":
+        return about("The attacker doesn't check the server's certificate. They know whom they have connected to.")
     if kind == "lab.stolen":
         return about(
             f"Years may have passed. Now the same person has got hold of the private key of the server's certificate, for {e['subject']}: they broke into the "
@@ -1366,7 +1383,14 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "taking the key, as soon as someone knows that it leaked, and to give each device one of its own, so that only that one "
             "must be replaced.", (8446, "2.2") if tls13 else (4279, "2"),
         )  # fmt: skip
-    if kind == "app.answer" and e.get("attacked") == "posing":
+    if kind == "tls.connected" and e.get("attacked") == "certificate":
+        return about(
+            f"For the server, the handshake is done, with {e['cipher_suite']}, and all is well. The client's certificate is the real one, and whoever is there has its "
+            "key. TLS can show that and no more, so nothing here tells the server that this is someone else.\n\nWhat helps is that the CA revokes the "
+            "certificate and the server gets its list, or that the certificate soon runs out. And each device should have one of its own, so that only that one must be replaced.",
+            (8446, "4.4.3") if tls13 else (5246, "7.4.8"), (5280, "3.3"),
+        )  # fmt: skip
+    if kind == "app.answer" and e.get("attacked") in ("posing", "certificate"):
         return about(
             "The server answers the attacker as it answered the device. Whatever that client may do or read, they now can too."
         )

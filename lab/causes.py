@@ -75,7 +75,7 @@ def cause(m: dict, before: list[dict], told: list[dict], chosen: list[dict], mis
     """Of the alert `m`: `before` is what its sender recorded before it on
     this connection, `told` its messages, and `chosen` its choices."""
     alert = m["message"].removeprefix("Alert ")
-    other = "server" if m["program"] == "client" else "client"
+    other = PEERS[m["program"]]
     if alert == "close_notify":
         done = any(e["event"] == "app.answer" for e in before)
         return ("its answer is sent" if m["program"] == "server" else "it has its answer") if done else ""

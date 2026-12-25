@@ -162,6 +162,8 @@ def test_the_version_they_agree_on_decides_not_the_ones_offered(server, expected
         ("stolen", ONLY | {"stolen": "between"}),
         ("", {"client_auth": "optional", "client_cert": "good", "stolen": "between"}),
         ("client", ONLY | {"stolen": "later"}),
+        *(("", MUTUAL | {"stolen_client": how}) for how in ("posing", "revoked")),
+        ("client", ONLY | {"client_cert": "expired", "stolen_client": "revoked"}),
         ("host", {"sni": "other.example", "stolen": "between"}),
         ("", {"sni": "none", "checks": "no-name", "stolen": "between"}),
         ("host ciphers", {"sni": "other.example", "ciphers": "aes128", "server_ciphers": "aes256"}),
