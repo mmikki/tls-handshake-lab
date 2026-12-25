@@ -121,6 +121,20 @@ LESSONS = {
         WORKED | {LEAKED: "nothing"},
         lambda t: find(t, "lab.stolen", "attacker") and find(t, "wire.sealed", "attacker"),
     ),
+    "A certificate made to order": (
+        WORKED | {ORDERS: "1, which the client never gave", LEAKED: "reading and changing the request and the answer"},
+        lambda t: {e["result"] for e in find(t, "cert.check", "client")} == {"good"} and find(t, "lab.forged", "attacker"),
+    ),
+    "The CA itself, revoked": (
+        {ALERTS: "certificate_revoked, from the client" + UNREAD, CHECKED: "3", ORDERS: "none", LEAKED: "nothing"},
+        lambda t: find(t, "lab.forged", "attacker") and not messages(t, "server")
+        and [e["subject"] for e in find(t, "cert.check", "client") if e["result"] == "revoked"] == ["CN=Lab Intermediate"],
+    ),
+    "The root's own key": (
+        WORKED | {CHECKED: "2", ORDERS: "1, which the client never gave", LEAKED: "reading and changing the request and the answer"},
+        lambda t: [e["result"] for e in find(t, "cert.check", "client") if e["check"] == "revocation"] == ["good"]
+        and find(t, "lab.forged", "attacker")[0]["issuer"] == "CN=Lab Root",
+    ),
     "The client proves itself too": (
         WORKED,
         lambda t: '"client":"CN=device-1"' in answers(t)[0]

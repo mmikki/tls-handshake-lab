@@ -31,7 +31,7 @@ SECTIONS = {
     (6066, "3"): "Server Name Indication", (7301, "3.2"): "Protocol Selection",
     (5280, "4.1.2.5"): "Validity", (5280, "4.2.1.9"): "Basic Constraints", (5280, "4.2.1.12"): "Extended Key Usage", (5280, "4.2.1.3"): "Key Usage",
     (5280, "4.2.1.6"): "Subject Alternative Name", (9325, "4.5"): "Public Key Length", (9325, "3.8"): "Application-Layer Protocol Negotiation (ALPN)",
-    (5280, "3.3"): "Revocation", (5280, "5.1.2.5"): "Next Update", (5280, "5.1.2.6"): "Revoked Certificates",
+    (5280, "4.1.1.3"): "signatureValue", (5280, "8"): "Security Considerations", (5280, "3.3"): "Revocation", (5280, "5.1.2.5"): "Next Update", (5280, "5.1.2.6"): "Revoked Certificates",
     (5280, "6.1"): "Basic Path Validation", (5280, "6.3"): "CRL Validation", (5280, "6.1.3"): "Basic Certificate Processing",
     (9525, "6"): "Verifying Service Identity",
     (8446, "5.1"): "Record Layer", (8446, "5.3"): "Per-Record Nonce", (8446, "5.4"): "Record Padding",
@@ -518,6 +518,9 @@ WHO = {
         "client": "This is the attacker, who runs an ordinary TLS client. What is said of the client here goes for them.",
     },
 }
+WHO["forged"] = WHO["stolen"] | {
+    "server": "This is the attacker, who is the server on this connection, with the certificate that they made. What is said of the server here goes for them."
+}
 
 
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
@@ -810,7 +813,7 @@ def certificate_check(e: dict) -> dict:
             f"A CA can revoke a certificate before its time is over, for instance when its key was stolen. It then puts the "
             f"certificate's number on a list that it signs (a CRL). The {checker} has {says} (UTC), and {wanted}. "
             + {
-                "good": "The number isn't there, so the issuer still stands by the certificate.",
+                "good": "The number isn't there, so as far as the client can tell, the issuer hasn't revoked the certificate.",
                 "revoked": "The number is there, so the certificate doesn't count any more, whatever else is right about it.",
                 "list out of date": "But the list has run out. The certificate may have been revoked since, so Mbed TLS refuses it.",
             }.get(e["result"], "But the list isn't one that Mbed TLS can rely on.")
@@ -1062,6 +1065,52 @@ def with_the_server_s_key(e: dict, tls13: bool) -> dict | None:
     return None
 
 
+def with_a_ca_s_key(e: dict, tls13: bool) -> dict | None:
+    """The same, if they have a CA's key (LES-14), and made a certificate with it."""
+    kind, side, client = e["event"], e.get("side"), e["program"] == "client"
+    if kind == "lab.stolen":
+        who = {
+            "intermediate": f"the intermediate that signed the server's certificate, {e['subject']}",
+            "root": f"the root itself, {e['subject']}",
+        }[e["whose"]]
+        return about(
+            f"Someone who can change where the client's connection goes has got hold of the private key of a CA: {who}. The server has lost nothing, and whoever runs it "
+            "has done nothing wrong.\n\nThis is worse than the server's own key. A CA can sign a certificate for any host, and so can whoever has its key. That is why a root's "
+            "key is kept offline, and an intermediate signs from day to day.", (5280, "8"),
+        )  # fmt: skip
+    if kind == "lab.forged":
+        return about(
+            f"They make a key of their own, and a certificate for it that says what the server's says: it is for {e['subject']}. They sign it with the stolen key, as {e['issuer']}. "
+            f"\n\nIts number is {e['number']}, and that of the server's certificate is {e['real']}. The CA has never seen the new one, so it can't put it on a list. "
+            "Browsers ask for proof that a certificate is in public logs (Certificate Transparency), so that someone can notice such a one. Mbed TLS doesn't.",
+            (5280, "4.1.1.3"), (5280, "8"),
+        )  # fmt: skip
+    if kind == "cert.unchecked" and side:
+        return about(
+            "The attacker doesn't check the server's certificate. They know whom they have connected to, and have copied what it says."
+        )
+    if kind == "tls.connected" and client and not side:
+        return about(
+            f"For the client, the handshake is done, with {e['cipher_suite']}, and all is well. It isn't the server, though: it is the attacker. The client was right in all that it "
+            "checked. The certificate names the host, and a CA that the client trusts has signed it. Who used the CA's key, the client can't see.\n\nRevoking the "
+            "server's certificate wouldn't help, as this is another one. "
+            + (
+                "The CA above has to revoke the intermediate, and the client has to have its list. Then every certificate from that intermediate is refused, the real server's too."
+                if e["ca"] == "intermediate"
+                else "Nor do lists: nobody is above the root to revoke it, and whoever has its key can sign lists as well. The client has to stop trusting this root, with an update of "
+                "its software or its settings. Then every certificate under it is refused, the real server's too."
+            ),
+            (8446, "E.1") if tls13 else (5246, "F.1.1"), (5280, "6.1"), (5280, "8"),
+        )  # fmt: skip
+    if kind == "tls.connected" and not client and not side:
+        return about(
+            f"For the server, the handshake is done, with {e['cipher_suite']}. It didn't learn who the client is, as most servers don't: anyone may connect. So "
+            "nothing is wrong here, and the server can't know that the real client is behind this one, nor that there is a second certificate in its name.",
+            (8446, "4.3.2") if tls13 else (5246, "7.4.4"),
+        )  # fmt: skip
+    return with_the_server_s_key(e, tls13)
+
+
 def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str = "") -> dict | None:
     """What one of the programs' own events means, or None. `certificate_asked`
     is whether the server asked the client for one on this connection, and
@@ -1069,6 +1118,8 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
     from, a certificate or a key, if this one goes on from another."""
     kind = e["event"]
     if e.get("attacked") == "stolen" and (told := with_the_server_s_key(e, tls13)):
+        return told
+    if e.get("attacked") == "forged" and (told := with_a_ca_s_key(e, tls13)):
         return told
     if kind == "tls.state":
         return state(e, tls13)
@@ -1283,7 +1334,7 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
         )
     if kind == "cert.unchecked" and e["skipped"] == "revocation":
         return about(
-            "The server's certificate was revoked by its issuer, and the client has accepted it. Only the lab knows: nothing in the "
+            f"The certificate of {e['subject']} was revoked by its issuer, and the client has accepted it. Only the lab knows: nothing in the "
             "certificate says so, as it is the same one as before. A client can tell only if it asks someone, and this one has no list "
             "of revoked certificates. If the certificate was revoked because its key was stolen, the thief could be at the other end.\n\n"
             "Mbed TLS checks this only if the program gives it the CA's list. It says nothing if there is none. A certificate that is "

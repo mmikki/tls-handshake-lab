@@ -424,6 +424,16 @@ BOTH = {
             "between": "someone on the path has the key, and stands between the two",
         },
     ),
+    "stolen_ca": Choice(
+        "The key of a CA is stolen",
+        "Whoever has it can make a certificate for any host, and needs nothing from the server. In the lab they are on the path, and "
+        "stand between the two. It has happened: in 2011 someone broke into the CA DigiNotar, and made certificates for Google's hosts.",
+        {
+            "": "no",
+            "intermediate": "that of the intermediate that signed the server's certificate",
+            "root": "that of the root (Lab Root)",
+        },
+    ),
     "stolen_client": Choice(
         "The key of the client's certificate is stolen",
         "A device is easier to get at than a server: it may be stolen, sold or thrown away with its key still in it. The server "
@@ -543,6 +553,14 @@ LESSONS = [
         ("Stolen too late to read", "Someone recorded the connection and gets the key later. The server only signed with it, so it opens nothing.",
          {"stolen": "later"}),
     ]),
+    ("A CA's stolen key", "A CA can vouch for any host. So can whoever has its key, and the server's own key is safe all the while.", [
+        ("A certificate made to order", "Someone in between has the intermediate's key, and makes a certificate for the host. The client checks everything, and notices nothing.",
+         {"stolen_ca": "intermediate"}),
+        ("The CA itself, revoked", "The root has revoked the intermediate, and the client has its list. It refuses the attacker, and would refuse the real server too.",
+         {"stolen_ca": "intermediate", "broken": "revoked-intermediate", "lists": "new"}),
+        ("The root's own key", "The client has a new list from each CA, and they don't help: nobody is above the root to revoke it.",
+         {"stolen_ca": "root", "lists": "new"}),
+    ]),
     ("A certificate for the client", "The server can ask who the client is, too.", [
         ("The client proves itself too", "Mutual TLS: the server asks, and the client shows a certificate and signs.",
          {"client_auth": "required", "client_cert": "good"}),
@@ -621,8 +639,20 @@ def checked(given: dict) -> dict[str, str]:
         raise ValueError("There is no intermediate to forget: choose one or two, or another mistake.")
     if setup["trusts"] == "intermediate" and setup["intermediates"] == "0":
         raise ValueError("There is no intermediate to trust: choose one or two, or trust the root.")
+    if setup["broken"] == "revoked-intermediate" and setup["intermediates"] == "0":
+        raise ValueError("There is no intermediate to revoke: choose one or two, or another mistake.")
     if setup["trusts"] and setup["broken"] == "untrusted-root":
         raise ValueError(f"The mistake says that {BROKEN['untrusted-root']}, so leave whom it trusts at the root.")
+    if setup["trusts"] == "intermediate" and setup["broken"] == "revoked-intermediate":
+        raise ValueError(
+            "A client that trusts the intermediate itself doesn't ask whether anyone has revoked it: let it trust the root, or choose another mistake."
+        )
+    if setup["stolen_ca"] == "intermediate" and setup["intermediates"] == "0":
+        raise ValueError("There is no intermediate whose key could be stolen: choose one or two, or the root's key.")
+    if setup["stolen_ca"] and any(setup[name] for name in ("psk", "resume", "path", "stolen", "stolen_client")):
+        raise ValueError(
+            "The lab shows a CA's stolen key with certificates, a single connection and one attacker: leave out the pre-shared key and whoever else is there, and don't connect again."
+        )
     for whose in ("valid", "root", "intermediate", "client"):
         if setup[f"{whose}_from"] and "" < setup[f"{whose}_until"] < setup[f"{whose}_from"]:
             what = {"valid": "server", "client": "client"}.get(whose, whose)

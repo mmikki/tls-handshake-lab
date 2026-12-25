@@ -49,7 +49,7 @@ The broken certificates (CFG-3), each a test in both versions:
 | Signature doesn't verify | flag 0x08, not trusted | unknown_ca |
 | Missing intermediate | flag 0x08, not trusted | unknown_ca |
 | Unknown root | flag 0x08, not trusted | unknown_ca |
-| Revoked, and the client has the CA's list | flag 0x02, revoked | certificate_revoked |
+| Revoked, or the intermediate is, and the client has the CA's list | flag 0x02, revoked | certificate_revoked |
 | Revoked, and it has none | Nothing: the client accepts it | none |
 | Good, and the CA's list has run out | flag 0x20, the list has expired | certificate_unknown |
 | Only for client use, on the server | Nothing: the server refuses to use it and stops | handshake_failure, from the server |

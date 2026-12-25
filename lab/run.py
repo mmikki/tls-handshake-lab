@@ -14,6 +14,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --psk same --fresh none --leak later  # it leaks, and someone has recorded the connection
     python3 lab/run.py --psk same --leak between          # someone in between has the key too
     python3 lab/run.py --stolen between                   # someone in between has the key of the server's certificate
+    python3 lab/run.py --stolen-ca root                   # someone in between has the root's key, and makes one
     python3 lab/run.py --client-auth required --client-cert good --stolen-client posing  # someone has the client's
     python3 lab/run.py --tls 1.2 --resume id              # the server remembers the session, without a ticket
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
@@ -37,6 +38,7 @@ import sys
 import time
 from dataclasses import asdict
 from pathlib import Path
+from typing import IO
 
 from certificates import BROKEN, Certificates
 from compare import worked
@@ -177,6 +179,19 @@ def leak(directory: Path, *files: str) -> Path:
     return leaked
 
 
+def forge(name: str, certs: Path, shown: str, out: IO) -> dict[str, str]:
+    """Someone with a CA's stolen key makes a certificate like the one that `shown` has (LES-14). They
+    get the CA's certificate and key, and what the server shows anyone, and have no network."""
+    given = {
+        "issuers": (certs / "stolen-ca.crt").read_text(),
+        "key": (certs / "stolen-ca.key").read_text(),
+        "shown": (certs / f"{shown}.crt").read_text(),
+    }
+    made = subprocess.run([*closed("none"), "--rm", "--interactive", "--name", name, IMAGE, "python3", "/lab/forger.py"],
+                          input=json.dumps(given), text=True, stdout=subprocess.PIPE, stderr=out, check=True, timeout=2 * TIMEOUT)  # fmt: skip
+    return json.loads(made.stdout)
+
+
 def pose(name: str, server: str, files: Path, arguments: list[str], log: Path) -> None:
     """They connect as the client, with the lab's own client and `files`, what they got."""
     with open(log, "w") as out:
@@ -218,15 +233,21 @@ def silent(program: str, log: Path) -> bool:
     return not {e["event"] for e in events(program, log)} & {"lab.done", "lab.failed"}
 
 
-def overlooked(timeline: list[dict]) -> list[dict]:
-    """That the server's certificate was revoked, and the client accepted it without a list: only
+def overlooked(timeline: list[dict], depth: int) -> list[dict]:
+    """That the certificate at `depth` was revoked, and the client accepted it without a list: only
     the lab can tell. A client that checks nothing says so itself."""
     done = {e["event"] for e in timeline if e["program"] == "client"}
-    accepted = [e for e in timeline if (e["program"], e["event"]) == ("client", "cert.checked") and e["depth"] == 0]
+    accepted = [e for e in timeline if (e["program"], e["event"]) == ("client", "cert.checked") and e["depth"] == depth]
     if "tls.connected" not in done:  # it refused the certificate for another reason
         return []
     return [
-        {"program": "client", "t": e["t"] + JUST_AFTER, "event": "cert.unchecked", "skipped": "revocation"}
+        {
+            "program": "client",
+            "t": e["t"] + JUST_AFTER,
+            "event": "cert.unchecked",
+            "skipped": "revocation",
+            "subject": e["subject"],
+        }
         for e in accepted
     ]
 
@@ -260,7 +281,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         tuple(served), setup["subject"], setup["valid_from"], setup["valid_until"],
         **{name: setup[name] for name in (*AUTHORITIES, *DEVICE, "usage", "key_usage")
            if name not in ("ca_key", "intermediates")},
-        lists=setup["lists"], client_revoked=setup["stolen_client"] == "revoked",
+        lists=setup["lists"], stolen_ca=setup["stolen_ca"], client_revoked=setup["stolen_client"] == "revoked",
     ))  # fmt: skip
     if setup["psk"]:
         make_psks(certs, setup["psk"])
@@ -279,7 +300,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     hosts = [part for h in served for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
     # Of the server's certificates, the one that it shows this client.
     shown = host if setup["sni"] != NO_SNI and host in served else served[0]
-    between = "between" in (setup["leak"], setup["stolen"])
+    between = "between" in (setup["leak"], setup["stolen"]) or bool(setup["stolen_ca"])
     posing = setup["leak"] == "posing" or bool(setup["stolen_client"])
     fresh = "without" if setup["fresh"] else "with"
     of_the_server = [setup["server_tls"], setup["server_alpn"],
@@ -318,16 +339,21 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             )
             wait_for(logs["server"], '"lab.listening"', server)
             if between:
-                got = [f"{shown}.crt", f"{shown}.key"] if setup["stolen"] else ["client.psk"]
-                keys = (
-                    ["-", fresh, *(f"/certs/{name}" for name in got)]
-                    if setup["stolen"]
-                    else [f"/certs/{got[0]}", fresh, "-", "-"]
-                )
+                if setup["stolen_ca"]:
+                    made = forge(f"{attacker_name}-forger", certs, shown, attacker_log)
+                    theirs = leak(directory)
+                    for name, text in (("made.crt", made["certificate"]), ("made.key", made["key"])):
+                        (theirs / name).write_text(text)
+                    keys = ["-", fresh, "/certs/made.crt", "/certs/made.key", "made"]
+                elif setup["stolen"]:
+                    theirs = leak(directory, f"{shown}.crt", f"{shown}.key")
+                    keys = ["-", fresh, f"/certs/{shown}.crt", f"/certs/{shown}.key", "server"]
+                else:
+                    theirs, keys = leak(directory, "client.psk"), ["/certs/client.psk", fresh, "-", "-", "-"]
                 # They take what the server takes, and offer it what the client offers: both are easy to find out.
                 asked["attacker"] = time.monotonic()
                 attacker = subprocess.Popen(
-                    container(attacker_name, f"container:{server_name}", leak(directory, *got), "lab-between", BETWEEN, *of_the_server,
+                    container(attacker_name, f"container:{server_name}", theirs, "lab-between", BETWEEN, *of_the_server,
                               "localhost", PORT, setup["tls"], names[0], *of_the_client, *keys),
                     stderr=attacker_log)  # fmt: skip
                 wait_for(logs["attacker"], '"lab.listening"', attacker)
@@ -389,8 +415,11 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     for program, t in late.items():
         if t is not None:
             timeline.append({"program": program, "t": t, "event": "lab.timeout", "seconds": TIMEOUT})
-    if setup["broken"] == "revoked" and not setup["lists"]:
-        timeline += overlooked(timeline)
+    # A certificate that an attacker made isn't the revoked one, and the root's needs no intermediate.
+    if setup["broken"] == "revoked" and not setup["lists"] and not setup["stolen_ca"]:
+        timeline += overlooked(timeline, 0)
+    if setup["broken"] == "revoked-intermediate" and not setup["lists"] and setup["stolen_ca"] != "root":
+        timeline += overlooked(timeline, 1)
     if setup["stolen_client"]:
         timeline += got_the_client_s(timeline, setup["client_subject"] or "device-1")
     timeline.sort(key=lambda e: e.get("t", 0))
@@ -411,6 +440,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         title += f", and the client has {'new' if setup['lists'] == 'new' else 'old'} lists of revoked certificates"
     title += {"": "", "later": ", and the server's key is stolen later",
               "between": ", and someone in between has the server's key"}[setup["stolen"]]  # fmt: skip
+    if setup["stolen_ca"]:
+        title += f", and someone in between has the {setup['stolen_ca']}'s key"
     title += {"": "", "posing": ", and someone else gets the client's key",
               "revoked": ", and someone else gets the client's key, which is revoked"}[setup["stolen_client"]]  # fmt: skip
     if setup["resume"]:

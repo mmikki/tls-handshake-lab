@@ -26,6 +26,7 @@ BROKEN = {
     "missing-intermediate": "the server sends its own certificate only",
     "untrusted-root": "the client trusts another root",
     "revoked": "the server's certificate has been revoked by its issuer",
+    "revoked-intermediate": "the certificate of the intermediate that signed the server's has been revoked by its issuer",
     "wrong-usage": "the server's certificate is for clients only, and it won't send it",
     "wrong-usage-sent": "the server's certificate is for clients only, and it sends it anyway",
 }
@@ -118,4 +119,5 @@ class Certificates:
     client_usage: str = ""  # one of CLIENT_USAGE
     client_key_usage: str = ""  # one of KEY_USAGE
     lists: str = ""  # one of LISTS
+    stolen_ca: str = ""  # intermediate or root: the CA whose key someone else has
     client_revoked: bool = False  # whether its CA has a list with the client's certificate on it
