@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+What a client's stolen key is good for, and a CA's.
+
 - **A client's stolen key:** two lessons, and an option for setups of your own.
   Someone with the client's certificate and its key connects as the client, and the
   server can't tell. If the CA revokes the certificate, and the server gets its list,
