@@ -7,15 +7,16 @@ and that the patches change nothing in Mbed TLS but the events. It takes about
 five minutes. The tests need Python's `cryptography` on the host; the lab doesn't.
 
 Tests that look at the same setup share one run of it. A test that changes the
-lab (with `monkeypatch`), or asks for `own_run`, gets a run of its own. With
-`LAB_SHARE_RUNS=no` in the environment, every test does; that takes about twice
-as long.
+lab (with `monkeypatch`), or asks for `own_run`, gets a run of its own, just as the
+lab does it. The others also get their certificates from one container that each
+test process keeps, instead of a new one for each run. With `LAB_SHARE_RUNS=no` in
+the environment, no test shares anything; that takes at least twice as long.
 
 The tests start about two thousand containers, and Podman writes to its storage
 for each. So `scripts/check.sh` gives them a storage of their own in memory, in
 `/dev/shm`, with a copy of the image (about 130 MB), and deletes it afterwards. If
-that can't be made, they use Podman's ordinary one, and `build/check-tests.log` says
-so. `podman ps` doesn't show the containers of the storage in memory.
+that can't be made, they use Podman's ordinary one, and the check says so.
+`podman ps` doesn't show the containers of the storage in memory.
 
 ## Versions
 

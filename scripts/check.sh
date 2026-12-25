@@ -21,7 +21,8 @@ step_lint() {
 # thousand: on a disk, most of their time can go to that. So they get a storage
 # of their own in memory, with only the lab's image (some 130 MB).
 image=tls-handshake-lab-unsafe
-memory=/dev/shm/$image-$(id -u)-$(pwd | cksum | cut -d ' ' -f 1) # one for each clone
+# One for each clone. Its name is short, as Podman 4 takes no more than 50 letters for "$memory/run".
+memory=/dev/shm/tls-lab-$(id -u)-$(pwd | cksum | cut -d ' ' -f 1)
 
 in_memory() { # whether it is there and a container starts from it
     forget && mkdir -m 700 "$memory" || return 1
@@ -38,10 +39,10 @@ step_tests() {
     scripts/setup.sh || return 1
     trap forget EXIT
     trap 'exit 130' INT TERM
-    if in_memory; then
+    if in_memory 2>build/in-memory.log; then
         export CONTAINERS_STORAGE_CONF="$memory/storage.conf"
     else
-        echo "No storage in memory: the tests use Podman's ordinary one."
+        echo "No storage in memory, so the tests use Podman's ordinary one: $(tail -n 1 build/in-memory.log)"
     fi
     PYTHONPATH=$tools PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -n auto
 }
@@ -74,6 +75,7 @@ failed=0
 for s in $steps; do
     if [ -f "build/check-$s.ok" ]; then
         printf '%-9s passed  %s\n' "$s" "$(tail -n 1 "build/check-$s.log")"
+        grep "^No storage in memory" "build/check-$s.log" || true
     else
         printf '%-9s FAILED  (build/check-%s.log)\n' "$s" "$s"
         tail -n 40 "build/check-$s.log" | sed 's/^/    | /'
