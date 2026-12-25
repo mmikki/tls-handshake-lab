@@ -11,6 +11,12 @@ lab (with `monkeypatch`), or asks for `own_run`, gets a run of its own. With
 `LAB_SHARE_RUNS=no` in the environment, every test does; that takes about twice
 as long.
 
+The tests start about two thousand containers, and Podman writes to its storage
+for each. So `scripts/check.sh` gives them a storage of their own in memory, in
+`/dev/shm`, with a copy of the image (about 130 MB), and deletes it afterwards. If
+that can't be made, they use Podman's ordinary one, and `build/check-tests.log` says
+so. `podman ps` doesn't show the containers of the storage in memory.
+
 ## Versions
 
 Each release is a git tag, `vX.Y.Z`. Before 1.0, a new Y can change anything
