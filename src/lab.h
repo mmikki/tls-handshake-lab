@@ -9,6 +9,7 @@
 
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
+#include <mbedtls/x509_crl.h>
 
 #define LAB_MAX_ALPN 8
 
@@ -33,6 +34,10 @@ void lab_observe_ssl(mbedtls_ssl_context *ssl);
  * name for the SNI and for this check: mbedtls_ssl_set_hostname sets the SNI's,
  * and lab_handshake changes it to this one before the certificate comes. */
 void lab_expect(const char *name);
+
+/* The CAs' lists of revoked certificates, which the program gave to Mbed TLS
+ * too: each check that Mbed TLS makes by one is then reported. */
+void lab_lists(const mbedtls_x509_crl *lists);
 
 /* Runs the handshake a step at a time, with an event for each state, and one
  * for what Mbed TLS found wrong with the peer's certificate after the checks

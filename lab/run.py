@@ -73,6 +73,7 @@ CLEARED = {"next": 0.0}  # when a run looks for them again: not each time, as ev
 EARLY_DATA = {"": "no", "yes": "take", "refused": "refuse", "replayed": "replay", "once": "replay-once",
               "late": "replay"}  # fmt: skip
 LATE = 7  # seconds: Mbed TLS takes a ticket whose age is up to 6 seconds off (MBEDTLS_SSL_TLS1_3_TICKET_AGE_TOLERANCE)
+JUST_AFTER = 1e-6  # seconds
 # Podman's own timer rounds to whole seconds, and can end up to a quarter of a second early.
 EARLY = 0.3
 
@@ -215,6 +216,19 @@ def silent(program: str, log: Path) -> bool:
     return not {e["event"] for e in events(program, log)} & {"lab.done", "lab.failed"}
 
 
+def overlooked(timeline: list[dict]) -> list[dict]:
+    """That the server's certificate was revoked, and the client accepted it without a list: only
+    the lab can tell. A client that checks nothing says so itself."""
+    done = {e["event"] for e in timeline if e["program"] == "client"}
+    accepted = [e for e in timeline if (e["program"], e["event"]) == ("client", "cert.checked") and e["depth"] == 0]
+    if "tls.connected" not in done:  # it refused the certificate for another reason
+        return []
+    return [
+        {"program": "client", "t": e["t"] + JUST_AFTER, "event": "cert.unchecked", "skipped": "revocation"}
+        for e in accepted
+    ]
+
+
 def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     """Runs a setup, and returns the run's directory and events. Whoever asks,
     the setup is checked here, before anything reaches a container (SEC-3)."""
@@ -232,6 +246,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         tuple(served), setup["subject"], setup["valid_from"], setup["valid_until"],
         **{name: setup[name] for name in (*AUTHORITIES, *DEVICE, "usage", "key_usage")
            if name not in ("ca_key", "intermediates")},
+        lists=setup["lists"],
     ))  # fmt: skip
     if setup["psk"]:
         make_psks(certs, setup["psk"])
@@ -244,6 +259,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     own = ("/certs/device.crt", "/certs/device.key") if setup["client_cert"] else ("-", "-")
     host = wanted(setup)
     ca = "-" if setup["checks"] == "nothing" else "/certs/ca.crt"
+    lists = "/certs/ca.crl" if setup["lists"] else "-"
     names = ("-" if setup["sni"] == NO_SNI else host, "-" if setup["checks"] else host)  # said, and checked
     offered = "" if setup["alpn"] == NO_ALPN else setup["alpn"]
     hosts = [part for h in served for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
@@ -304,14 +320,14 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
             asked["client"] = time.monotonic()
             subprocess.run(container(client_name, f"container:{server_name}", certs, "lab-client", "localhost", port, setup["tls"],
                                      ca, *names, *of_the_client, *own, {"": "once", "yes": "ticket", "lost": "ticket"}.get(setup["resume"], "id"),
-                                     "/certs/client.psk" if setup["psk"] else "-", fresh, "early" if setup["early"] else "-"), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
+                                     "/certs/client.psk" if setup["psk"] else "-", fresh, "early" if setup["early"] else "-", lists), check=False, stderr=client_log, timeout=2 * TIMEOUT)  # fmt: skip
             if setup["leak"] == "posing":
                 # What a client offers is in the clear in its hello, so whoever has the key can offer the same.
                 wait_for(logs["server"], '"lab.reconnect"', server)
                 if '"lab.reconnect"' in logs["server"].read_text():
                     pose(attacker_name, server_name, directory, [
                         setup["tls"], "-", names[0], "-", *of_the_client,
-                        "-", "-", "once", "/certs/client.psk", fresh, "-"], logs["attacker"])  # fmt: skip
+                        "-", "-", "once", "/certs/client.psk", fresh, "-", "-"], logs["attacker"])  # fmt: skip
             if setup["early"] in ("replayed", "once", "late"):
                 # The lab is the path here, and what it saw is what both programs say that they sent.
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
@@ -342,6 +358,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     for program, t in late.items():
         if t is not None:
             timeline.append({"program": program, "t": t, "event": "lab.timeout", "seconds": TIMEOUT})
+    if setup["broken"] == "revoked" and not setup["lists"]:
+        timeline += overlooked(timeline)
     timeline.sort(key=lambda e: e.get("t", 0))
     with open(directory / "events.jsonl", "w") as f:
         f.writelines(json.dumps(event) + "\n" for event in timeline)
@@ -356,6 +374,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                   "between": ", and someone in between has it too"}[setup["leak"]]  # fmt: skip
     elif setup["checks"]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
+    if setup["lists"] and not setup["psk"]:
+        title += f", and the client has {'new' if setup['lists'] == 'new' else 'old'} lists of revoked certificates"
     if setup["resume"]:
         title += ", twice"
     if setup["path"]:

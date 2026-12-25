@@ -1,6 +1,6 @@
 /* The lab's client: one hello on one connection, or on a second one too, and
  * then it ends (RUN-3).
- *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK FRESH EARLY
+ *   lab-client HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK FRESH EARLY LISTS
  * The server's certificate must come from CA and be for NAME. CRT and KEY are
  * the client's own, for a server that asks. "-" is for none: no check at all
  * without a CA, no check of the name, no SNI, no certificate of its own.
@@ -9,7 +9,8 @@
  * and shows the ID that a TLS 1.2 server gave the session. PSK is the file of a key that
  * it shares with the server, to use instead of certificates, and FRESH is with or
  * without: whether they do a fresh key exchange too. EARLY is early or
- * "-": whether it sends the second connection's request as early data. */
+ * "-": whether it sends the second connection's request as early data. LISTS is
+ * a file with the CAs' lists of revoked certificates (CRLs). */
 #include "lab.h"
 
 #include <signal.h>
@@ -18,6 +19,7 @@
 
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/x509_crl.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
@@ -93,8 +95,8 @@ static int hello(char **argv, const mbedtls_ssl_config *conf, mbedtls_ssl_sessio
 
 int main(int argc, char **argv)
 {
-    if (argc != 16) {
-        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK FRESH EARLY\n", argv[0]);
+    if (argc != 17) {
+        fprintf(stderr, "usage: %s HOST PORT 1.2|1.3|1.3,1.2 CA SNI NAME ALPN[,ALPN] SUITES GROUPS CRT KEY once|ticket|id PSK FRESH EARLY LISTS\n", argv[0]);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
@@ -106,7 +108,9 @@ int main(int argc, char **argv)
     mbedtls_x509_crt ca, own;
     mbedtls_pk_context key;
     mbedtls_ssl_config_init(&conf);
+    mbedtls_x509_crl lists;
     mbedtls_x509_crt_init(&ca);
+    mbedtls_x509_crl_init(&lists);
     mbedtls_x509_crt_init(&own);
     mbedtls_pk_init(&key);
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -128,7 +132,13 @@ int main(int argc, char **argv)
     /* A real client always checks. This one can leave it out, to show why. */
     mbedtls_ssl_conf_authmode(&conf, checks ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
     if (checks) {
-        mbedtls_ssl_conf_ca_chain(&conf, &ca, NULL);
+        int listed = strcmp(argv[16], "-") != 0;
+        if (listed && (ret = mbedtls_x509_crl_parse_file(&lists, argv[16])) != 0) {
+            return lab_fail("lists", ret);
+        }
+        /* Without a list from a CA, Mbed TLS doesn't look whether that CA has revoked anything. */
+        mbedtls_ssl_conf_ca_chain(&conf, &ca, listed ? &lists : NULL);
+        lab_lists(listed ? &lists : NULL);
     }
     lab_expect(strcmp(argv[6], "-") != 0 ? argv[6] : NULL);
     if (strcmp(argv[10], "-") != 0 &&
