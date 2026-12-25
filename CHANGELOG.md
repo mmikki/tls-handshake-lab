@@ -6,15 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
-- **The lessons are in groups** on the page, in an order to learn from, and each
-  group says what it is about. The lessons themselves are the same.
-- **Picking a lesson** goes straight to its setup, with what to look for and a button
-  to run it.
+## [0.5.0] - 2026-12-25
+
+What a stolen private key is good for, and lessons that are easier to find and
+to start.
+
 - **A stolen private key:** three lessons, and an option for setups of your own.
   Someone in between has the server's real certificate and its key, and the client
   notices nothing. It refuses them if the certificate was revoked and it has the CA's
   list. With a recording from before, the key opens nothing.
+- **The lessons are in groups** on the page, in an order to learn from, and each
+  group says what it is about. The lessons themselves are the same.
+- **Picking a lesson** goes straight to its setup, with what to look for and a button
+  to run it.
 - "Change the setup" on a run's page goes straight to the setup.
+- **Corrected:** with someone in between, and a client that names no host, the
+  explanation of the ClientHello left out which host the server answers as.
 - The events have a new name, `lab.stolen`. Their format is still version 1, and
   setups saved by 0.4.0 still load.
 
