@@ -9,7 +9,8 @@ import urllib.parse
 
 import pytest
 import web
-from scenario import PRESETS
+from scenario import DEFAULTS, LESSONS, PRESETS
+from words import WORDS
 
 WARNINGS = (
     "host",
@@ -114,11 +115,45 @@ def test_a_lesson_fills_the_form(lab, preset):
     assert on_the_page(text) == setup
     assert text.count("aria-current") == 1
     # The lesson's link goes to the setup, where the page says which lesson it is.
-    assert f'<a href="/{html.escape(web.query(setup))}#setup" aria-current="true">' in text
+    where = web.lesson_id(preset[0])
+    assert f'<a href="/{html.escape(web.query(setup))}#setup" aria-current="true" id="{where}">' in text
+    assert text.count(f'id="{where}"') == 1
     form = text.partition('<h2 id="setup">')[2]
     box = html.unescape(re.search(r'<section class="lesson".*?<button>Run this lesson</button>', form, re.DOTALL)[0])
     assert preset[0] in box and preset[1] in box
     assert warned(box) == warned(text) and text.count('id="warned"') <= 1
+
+
+@pytest.mark.parametrize("number", range(len(PRESETS)), ids=lambda n: PRESETS[n][0])
+def test_the_page_of_a_lesson_s_run_says_which_it_was_and_goes_on_to_the_next(number):
+    title, about, changes = PRESETS[number]
+    shown = html.unescape(web.report_page("20260101-000000-00000000", DEFAULTS | changes))
+    assert f"<h1>{title}</h1><p>{about}</p>" in shown
+    assert f'#{web.lesson_id(title)}">All lessons</a>' in shown
+    following = re.findall(r'<a href="/(\?[^"]*)#setup">Next lesson: (.*?)</a>', shown)
+    expected = [(web.query(DEFAULTS | its), name) for name, _, its in PRESETS[number + 1 : number + 2]]
+    assert following == expected and len(expected) == (number + 1 < len(PRESETS))
+
+
+def test_a_run_of_no_lesson_does_not_claim_to_be_one():
+    shown = web.report_page("20260101-000000-00000000", DEFAULTS | {"broken": "expired"})
+    assert 'class="lesson"' not in shown and "Next lesson" not in shown
+
+
+def test_the_words_that_the_lessons_use_are_explained(lab):
+    answer, text = ask(lab, "GET", "/words")
+    assert answer.status == 200 and "script" not in text
+    told = html.unescape(text)
+    assert all(f"<dt>{word}</dt><dd>{means}</dd>" in told for word, means in WORDS.items())
+    assert 'href="/words"' in ask(lab, "GET", "/")[1]
+    assert 'href="/words"' in web.report_page("20260101-000000-00000000", DEFAULTS)
+    lessons = " ".join(part for group in LESSONS for part in (*group[:2], *(p for one in group[2] for p in one[:2])))
+    known = " ".join(WORDS) + " " + " ".join(WORDS.values())
+    # TLS is what it is all about, and JSON and ID are nothing of its own.
+    short = set(re.findall(r"\b(?:0-)?[A-Z]{2,}\b", lessons)) - {"TLS", "JSON", "ID"}
+    assert {"CA", "SNI", "ALPN"} <= short and all(word in known for word in short)
+    for word in ("Root", "Intermediate", "Round trip", "Revoked", "Ticket", "Pre-shared key"):
+        assert word.lower() in lessons.lower() and any(w.startswith(word) for w in WORDS)
 
 
 def test_a_setup_that_is_no_lesson_does_not_claim_to_be_one(lab):

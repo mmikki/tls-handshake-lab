@@ -39,6 +39,7 @@ from scenario import (
     DEVICE,
     LESSONS,
     MOST_BYTES,
+    PRESETS,
     SERVER,
     Choice,
     checked,
@@ -46,6 +47,7 @@ from scenario import (
     load,
 )  # fmt: skip
 from wireshark import CAPTURE
+from words import WORDS
 
 RUN = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 
@@ -64,6 +66,7 @@ header p { margin: 4px 0 24px; color: var(--muted); }
 .lessons { margin-bottom: 28px; } .lessons h3 { font-size: 15px; margin: 18px 0 0; } .lessons p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 .presets a { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
   color: inherit; text-decoration: none; }
+.presets a { scroll-margin-top: 80px; }
 .presets a:hover, .presets a[aria-current] { border-color: var(--accent); background: var(--tint); }
 .presets strong { display: block; color: var(--accent); } .presets span { color: var(--muted); font-size: 13px; }
 .lesson { margin-bottom: 16px; padding: 12px 16px 14px; background: var(--tint); border-left: 4px solid var(--accent); }
@@ -97,6 +100,9 @@ a { color: var(--accent); }
 .compare .sides { grid-template-columns: 1fr 1fr; gap: 12px; } .compare section { min-width: 0; }
 .compare iframe { width: 100%; height: 85vh; border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 900px) { .compare .sides { grid-template-columns: 1fr; } }
+.report .lesson { margin: 0; padding: 8px 20px 10px; } .report .lesson h1 { display: inline; font-size: 17px; margin-right: 8px; }
+.report .lesson p { display: inline; } .report .lesson nav { display: inline-flex; padding: 0; margin-left: 20px; background: none; border: 0; }
+.words dt { font-weight: 600; margin-top: 14px; } .words dd { margin: 0; max-width: 70ch; }
 .report iframe { flex: 1; width: 100%; border: 0; }
 """
 
@@ -172,6 +178,36 @@ def field(name: str, choice: Choice, chosen: str) -> str:
     )
 
 
+def lesson_id(title: str) -> str:
+    """Where the lesson is on the page."""
+    return "lesson-" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+def lesson_run(setup: dict[str, str]) -> str:
+    """Which lesson a run was of, what to look for, and the next one, or "" if it was of none."""
+    for number, (title, about, changes) in enumerate(PRESETS):
+        if DEFAULTS | changes != setup:
+            continue
+        after = ""
+        if number + 1 < len(PRESETS):
+            following, _, its = PRESETS[number + 1]
+            after = f'<a href="/{html.escape(query(DEFAULTS | its))}#setup">Next lesson: {html.escape(following)}</a>'
+        return (
+            f'<section class="lesson" aria-label="The lesson"><h1>{html.escape(title)}</h1><p>{html.escape(about)}</p>'
+            f'<nav aria-label="Lessons">{after}<a href="/{html.escape(query(setup))}#{lesson_id(title)}">All lessons</a></nav></section>\n'
+        )
+    return ""
+
+
+def words_page() -> str:
+    told = "".join(f"<dt>{html.escape(word)}</dt><dd>{html.escape(means)}</dd>" for word, means in WORDS.items())
+    return page(
+        "What the words mean",
+        f"""<main class="words"><header><h1>What the words mean</h1><p>Those that the lessons use, in an order to read them in.</p></header>
+<a href="/">To the lessons</a><dl>{told}</dl></main>""",
+    )
+
+
 def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) -> str:
     presets, kept, beside, lesson = "", "", "", ""
     problems = warning(foreseen(setup, in_both))
@@ -198,7 +234,7 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
                     "<small>Or change something in it first.</small></section>"
                 )
             presets += (
-                f'<a href="/{html.escape(query(preset, against))}#setup"{current}><strong>{html.escape(title)}</strong>'
+                f'<a href="/{html.escape(query(preset, against))}#setup"{current} id="{lesson_id(title)}"><strong>{html.escape(title)}</strong>'
                 f"<span>{html.escape(about)}</span></a>"
             )
         presets += "</div>"
@@ -209,7 +245,8 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
     return page(
         "TLS handshake lab",
         f"""<main><header><h1>TLS handshake lab</h1>
-<p>Set up a client and a server, run a real handshake between them, and read what each step does and why.</p></header>{beside}
+<p>Set up a client and a server, run a real handshake between them, and read what each step does and why.
+New to TLS? See <a href="/words">what the words mean</a>.</p></header>{beside}
 <h2>Start from a lesson</h2><nav class="lessons" aria-label="Lessons">{presets}</nav>
 <form method="post" action="/run">{kept}<h2 id="setup">The setup</h2>{lesson}
 <div class="sides"><fieldset><legend>Client</legend>{fields(CLIENT)}</fieldset>
@@ -238,9 +275,9 @@ def report_page(ident: str, setup: dict[str, str]) -> str:
         f"""<nav><a href="/{html.escape(query(setup))}#setup">Change the setup</a><a href="/">Start over</a>
 <a href="/setup.json{html.escape(query(setup))}">Save this setup</a>
 <a href="/{html.escape(query(setup, ident))}">Compare with another setup</a>
-{wireshark}<span>Click a step to read what it does and why.</span>
+{wireshark}<a href="/words" target="_blank" rel="noopener">What the words mean</a>
 <a href="/runs/{ident}/handshake.html" target="_blank" rel="noopener">The diagram on its own</a></nav>
-<iframe src="/runs/{ident}/handshake.html" title="The sequence diagram of the handshake"
+{lesson_run(setup)}<iframe src="/runs/{ident}/handshake.html" title="The sequence diagram of the handshake"
  sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>""",
         "report",
     )
@@ -386,6 +423,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/")
         if path == "/setup.json":
             return self.reply(200, dump(setup), "application/json", save_as="tls-handshake-setup.json")
+        if path == "/words":
+            return self.reply(200, words_page())
         if path == "/":
             return self.reply(200, setup_page(setup, against, both))
         if parts[0] == "runs" and len(parts) in (2, 3) and has_run(parts[1]):

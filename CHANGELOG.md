@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **A lesson stays with its run:** the run's page says which lesson it was, what to
+  look for, and which one comes next.
+- **What the words mean:** a page that explains CA, root, intermediate and the other
+  words that the lessons use, each in a sentence or two.
+- **Corrected:** where the server forgot its intermediate, the diagram said that the
+  certificate wasn't correctly signed. It now says that it isn't linked to a root.
+- **Corrected:** the explanation of the ServerHello said that everything after it is
+  encrypted, but the ChangeCipherSpec isn't.
+- The first lesson says how to see the client's checks of the certificates.
+
 ## [0.6.0] - 2026-12-25
 
 What a client's stolen key is good for, and a CA's.

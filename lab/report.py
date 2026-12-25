@@ -117,7 +117,15 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return check_label(e), e["found"] if good else f"{e['result']}: {e['found'] or 'none'}", good
     if kind == "cert.checked":
         good = not e["flags"]
-        return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", e["problems"].strip(), good
+        # Mbed TLS says this of a missing intermediate too, and then no signature is wrong.
+        problems = (
+            e["problems"]
+            .strip()
+            .replace(
+                "The certificate is not correctly signed by the trusted CA", "It isn't linked to a root that is trusted"
+            )
+        )
+        return f"{common_name(e['subject'])} {'accepted' if good else 'refused'}", problems, good
     if kind == "cert.unfit":
         bad = "certificate's curve not taken" if e["flags"] & explain.BAD_KEY else "certificate not fit for this"
         return bad, e["problems"].strip(), False
