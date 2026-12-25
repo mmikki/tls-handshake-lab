@@ -175,7 +175,7 @@ def test_it_is_the_key_that_opens_the_recording(monkeypatch):
     """With another key, the same recording stays closed."""
     listen = runner.listen
     monkeypatch.setattr(
-        runner, "listen", lambda name, records, key, log: listen(name, records, f"device-1:{'00' * 32}", log)
+        runner, "listen", lambda name, records, got, log: listen(name, records, got | {"key": "00" * 32}, log)
     )
     for tls in ("1.3", "1.2"):
         _, timeline = run(tls=tls, fresh="none", **LEAKS)

@@ -414,6 +414,16 @@ BOTH = {
             "between": "someone on the path gets the key, and stands between the two",
         },
     ),
+    "stolen": Choice(
+        "The key of the server's certificate is stolen",
+        "The server proves with it that the certificate is its own. Whoever breaks into the server, or finds a backup, can prove "
+        "the same. A CA can revoke the certificate then, but the client must have its list.",
+        {
+            "": "no",
+            "later": "someone who recorded the connection gets the key afterwards",
+            "between": "someone on the path has the key, and stands between the two",
+        },
+    ),
     "path": Choice(
         "Someone on the path",
         "Whoever runs a network between the two can change what passes. The first messages are in the clear, so they can try "
@@ -514,6 +524,14 @@ LESSONS = [
          {"broken": "revoked", "lists": "new"}),
         ("A list that has run out", "The certificate is good. But the client's list is too old to tell, so it refuses.",
          {"lists": "old"}),
+    ]),
+    ("A stolen private key", "The key of the server's certificate shows who the server is. Now someone else has it too.", [
+        ("The real certificate, in the wrong hands", "Someone in between has the server's certificate and its key. The client checks everything, and notices nothing.",
+         {"stolen": "between"}),
+        ("Stolen, revoked, and on the list", "The same attacker. But the CA has revoked the certificate, and the client has its list, so it refuses them.",
+         {"stolen": "between", "broken": "revoked", "lists": "new"}),
+        ("Stolen too late to read", "Someone recorded the connection and gets the key later. The server only signed with it, so it opens nothing.",
+         {"stolen": "later"}),
     ]),
     ("A certificate for the client", "The server can ask who the client is, too.", [
         ("The client proves itself too", "Mutual TLS: the server asks, and the client shows a certificate and signs.",
@@ -630,6 +648,10 @@ def checked(given: dict) -> dict[str, str]:
     if setup["path"] and (setup["tls"] != "1.3,1.2" or setup["server_tls"] == "1.3"):
         raise ValueError(
             "Someone on the path strikes out TLS 1.3 so that the two speak 1.2: the client has to offer both, and the server to take 1.2."
+        )
+    if setup["stolen"] and (setup["psk"] or setup["resume"] or setup["path"]):
+        raise ValueError(
+            "The lab shows a stolen key with certificates, a single connection and one attacker: leave out the pre-shared key and whoever else is on the path, and don't connect again."
         )
     if setup["path"] and (setup["psk"] or setup["resume"]):
         raise ValueError(

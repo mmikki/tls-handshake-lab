@@ -38,6 +38,8 @@ SECTIONS = {
     (8446, "2.3"): "0-RTT Data", (8446, "4.2.10"): "Early Data Indication", (8446, "4.5"): "End of Early Data",
     (8446, "8"): "0-RTT and Anti-Replay", (8446, "8.1"): "Single-Use Tickets", (8446, "8.3"): "Freshness Checks",
     (8446, "E.5"): "Replay Attacks on 0-RTT",
+    (5246, "7.4.3"): "Server Key Exchange Message", (5246, "F.1.1"): "Authentication and Key Exchange",
+    (5246, "F.1.1.2"): "RSA Key Exchange and Authentication", (8422, "2"): "Key Exchange Algorithm", (8446, "1.2"): "Major Differences from TLS 1.2",
     (5246, "6.2.1"): "Fragmentation", (5246, "6.2.3"): "Record Payload Protection",
 }  # fmt: skip
 
@@ -507,6 +509,14 @@ def struck_out(name: str, sender: str, f: dict) -> tuple | None:
 
 POSES = "This is the attacker, who runs an ordinary TLS client with the leaked key. What is said of the client here goes for them."
 SERVES = "This is the attacker, who is the server on this connection, with the leaked key. What is said of the server here goes for them."
+# Whom an attacker in between is, on the connection where they are that side.
+WHO = {
+    "between": {"server": SERVES, "client": POSES},
+    "stolen": {
+        "server": "This is the attacker, who is the server on this connection, with its real certificate and the stolen key. What is said of the server here goes for them.",
+        "client": "This is the attacker, who runs an ordinary TLS client. What is said of the client here goes for them.",
+    },
+}
 
 
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
@@ -1009,12 +1019,56 @@ def in_between(kind: str, side: str) -> dict:
     )
 
 
+def with_the_server_s_key(e: dict, tls13: bool) -> dict | None:
+    """What is different if the attacker in between has the key of the server's
+    certificate (LES-12), and not a pre-shared one. None for the rest."""
+    kind, side, client = e["event"], e.get("side"), e["program"] == "client"
+    if kind == "lab.stolen":
+        return about(
+            f"Someone who can change where the client's connection goes has got hold of the private key of the server's certificate, for {e['subject']}. They broke into "
+            "the server, or found a backup. The certificate itself is no secret: the server shows it to everyone.\n\nIn the lab they get these two files and "
+            "nothing else. With them they can be the server to the client.", (8446, "4.4.3") if tls13 else (5246, "7.4.3"),
+        )  # fmt: skip
+    if kind == "cert.unchecked" and side:
+        return about(
+            "The attacker doesn't check the server's certificate. They know whom they have connected to, and have the same one themselves."
+        )
+    if kind == "tls.connected" and client and side:
+        return about("The attacker is connected to the real server, as any client could be.")
+    if kind == "tls.connected" and client:
+        return about(
+            f"For the client, the handshake is done, with {e['cipher_suite']}, and all is well. It isn't the server, though: it is the attacker. The client was right in all that it "
+            "checked. The certificate is the real one, and whoever is there has its key. TLS can show that and no more, not whether the key was stolen.\n\nA fresh key "
+            "exchange makes no difference: the client did it with the attacker. What helps is that the CA revokes the certificate and the client learns "
+            "of it, or that the certificate soon runs out.", (8446, "E.1") if tls13 else (5246, "F.1.1"), (5280, "3.3"),
+        )  # fmt: skip
+    if kind == "tls.connected" and not side:
+        return about(
+            f"For the server, the handshake is done, with {e['cipher_suite']}. It didn't learn who the client is, as most servers don't: anyone may connect. So "
+            "nothing is wrong here, and the server can't know that the real client is behind this one.\n\nIf the server demanded a certificate, the attacker would have none "
+            "to show: they have the server's key, and not the client's.", (8446, "4.3.2") if tls13 else (5246, "7.4.4"),
+        )  # fmt: skip
+    if kind == "app.order":
+        return about(
+            "The server does an order, and the client never gave one. It asked for a greeting, and the attacker sent this in its place."
+        )
+    if kind == "app.answer" and e["program"] == "server" and not side:
+        return about(
+            "The server sends its answer, encrypted, to whoever connected. It says that an order was done, but the attacker is the one who reads that."
+        )
+    if kind == "app.answer" and client and not side:
+        return event({**e, "attacked": "between"}, tls13)
+    return None
+
+
 def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str = "") -> dict | None:
     """What one of the programs' own events means, or None. `certificate_asked`
     is whether the server asked the client for one on this connection, and
     `forgotten` what showed who the client was on the one that this goes on
     from, a certificate or a key, if this one goes on from another."""
     kind = e["event"]
+    if e.get("attacked") == "stolen" and (told := with_the_server_s_key(e, tls13)):
+        return told
     if kind == "tls.state":
         return state(e, tls13)
     if kind == "lab.reconnect" and e.get("attacked"):
@@ -1063,6 +1117,22 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "as nothing else went into them.\n\nEvery connection that this key alone ever protected is open to them now, as far as "
             "they recorded it. A fresh key exchange would have prevented this.",
             *([(8446, "2.2"), (8446, "E.1")] if tls13 else [(4279, "7.1")]),
+        )  # fmt: skip
+    if kind == "lab.stolen":
+        return about(
+            f"Years may have passed. Now the same person has got hold of the private key of the server's certificate, for {e['subject']}: they broke into the "
+            "server, or found a backup. In the lab they get that key, the certificate, which is no secret, and the recording.\n\nThey look for a use for the "
+            "key, and there is none. What encrypted the connection was made from a key exchange, and this key isn't part of it.",
+            (8446, "E.1") if tls13 else (8422, "2"),
+        )  # fmt: skip
+    if kind == "wire.sealed" and e.get("by_certificate"):
+        return about(
+            f"The {e['sender']}'s first encrypted record doesn't open, and so nor do those after it. The server only signed with the stolen key, to show "
+            "that it was the server. The keys that encrypt came from a key exchange, whose private parts were never sent, and both threw them away.\n\n"
+            "This is forward secrecy. It wasn't always so: up to TLS 1.2 a client could also encrypt its secret with the key in the certificate (the RSA key exchange), and then whoever "
+            "stole that key could read every old recording. TLS 1.3 has no such thing any more, and nor has Mbed TLS since 4.0.\n\nNew connections are another "
+            "matter: with this key they can pose as the server, until the certificate runs out or is revoked.",
+            *([(8446, "1.2"), (8446, "E.1")] if tls13 else [(5246, "F.1.1.2"), (8422, "2")]),
         )  # fmt: skip
     if kind == "wire.sealed":
         return about(

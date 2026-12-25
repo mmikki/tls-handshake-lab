@@ -69,6 +69,7 @@ wrong; `problems` is the same in words.
 | `wire.changed` | `sender`, `what`, `was`, `now` | Someone on the path changed a record that the `client` or the `server` sent, and passed it on: the client's `offer` of TLS 1.3, or the server's `mark`. `was` and `now` are the record before and after, as on the wire. What they pass on unchanged has no event |
 | `wire.recorded` | `records` | The attacker has a recording of the whole connection, from both sides: so many TLS records |
 | `lab.leaked` | `identity`, `key` | The attacker has got the pre-shared key, after the connection was over, and the name it goes by |
+| `lab.stolen` | `subject` | The attacker has the private key of the server's certificate, and the certificate, which is for `subject`: before the client connects, or after the connection was over if they only recorded it |
 | `wire.opened` | `sender`, `text` | The attacker made the keys from the pre-shared key and the recording, and read the data in a record that the `client` or the `server` sent |
 | `wire.sealed` | `sender`, `records` | A record of `sender`'s doesn't open, so the attacker stops. `records` is how many are left, with that one |
 

@@ -47,7 +47,7 @@ def orders(timeline: list[dict]) -> str:
 
 
 def leaked(timeline: list[dict]) -> str:
-    """What someone could do who got the pre-shared key."""
+    """What someone could do who got the pre-shared key, or that of the server's certificate."""
     if between(timeline):
         read = {e["side"] for e in timeline if (e["program"], e["event"]) == (ATTACKER, "app.answer")}
         if "server" in read:
@@ -57,7 +57,7 @@ def leaked(timeline: list[dict]) -> str:
     if posing(timeline):
         done = any((e["program"], e["event"]) == (ATTACKER, "app.answer") for e in timeline)
         return "posing as the client" if done else "nothing"
-    if not any(e["event"] == "lab.leaked" for e in timeline):
+    if not any(e["event"] in ("lab.leaked", "lab.stolen") for e in timeline):
         return "no key leaked"
     opened = {"client": "the request", "server": "the answer"}
     read = " and ".join(opened[e["sender"]] for e in timeline if e["event"] == "wire.opened")

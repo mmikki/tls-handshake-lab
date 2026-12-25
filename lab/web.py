@@ -235,7 +235,7 @@ def report_page(ident: str, setup: dict[str, str]) -> str:
         wireshark = f'<a href="/runs/{ident}/{CAPTURE}">Open in Wireshark</a>\n'
     return page(
         "A handshake, explained",
-        f"""<nav><a href="/{html.escape(query(setup))}">Change the setup</a><a href="/">Start over</a>
+        f"""<nav><a href="/{html.escape(query(setup))}#setup">Change the setup</a><a href="/">Start over</a>
 <a href="/setup.json{html.escape(query(setup))}">Save this setup</a>
 <a href="/{html.escape(query(setup, ident))}">Compare with another setup</a>
 {wireshark}<span>Click a step to read what it does and why.</span>

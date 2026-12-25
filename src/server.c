@@ -84,16 +84,6 @@ static int on_hello(mbedtls_ssl_context *ssl)
     return ret != 0 ? ret : MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL;
 }
 
-/* Mbed TLS's server doesn't send a certificate that says it isn't for servers,
- * as the client would refuse it. To show the client's check, this makes the
- * server overlook it, as a less careful one would: it forgets, in its own
- * parsed copy, that the certificate has such a limit. What is sent is the
- * certificate as it was issued, and the client's check is Mbed TLS's own. */
-static void overlook_usage(mbedtls_x509_crt *crt)
-{
-    crt->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE;
-}
-
 static lab_psk shared;
 static const char *client_identity; /* the client's, once its key is looked up */
 
@@ -321,7 +311,7 @@ int main(int argc, char **argv)
             return lab_fail(h->name, ret);
         }
         if (strcmp(argv[9], "ignore") == 0) {
-            overlook_usage(&h->crt);
+            lab_overlook_usage(&h->crt);
         }
     }
     if (lab_set_version(&conf, argv[2]) != 0 || lab_set_suites_and_groups(&conf, argv[4], argv[5]) != 0) {

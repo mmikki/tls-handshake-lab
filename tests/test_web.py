@@ -140,6 +140,7 @@ def test_a_setup_runs_and_shows_its_diagram(lab, sni, ending):
     where = answer.headers["Location"]
     answer, text = ask(lab, "GET", where)
     assert answer.status == 200 and f"sni={sni}" in text  # the way back keeps the setup
+    assert re.search(rf'<a href="/\?[^"]*sni={sni}[^"]*#setup">Change the setup</a>', text)  # and goes there
     diagram = re.search(r'<iframe src="([^"]+)"', text)[1]
     answer, text = ask(lab, "GET", diagram)
     assert answer.status == 200 and f"Asking for {sni}" in text and re.search(rf'"outcome": ?"{ending}"', text)

@@ -13,6 +13,7 @@ said as one timeline (RUN-1 to RUN-4).
     python3 lab/run.py --psk same                         # a key that both have, and no certificates
     python3 lab/run.py --psk same --fresh none --leak later  # it leaks, and someone has recorded the connection
     python3 lab/run.py --psk same --leak between          # someone in between has the key too
+    python3 lab/run.py --stolen between                   # someone in between has the key of the server's certificate
     python3 lab/run.py --tls 1.2 --resume id              # the server remembers the session, without a ticket
     python3 lab/run.py --setup my-setup.json              # a saved one; other options change it
 
@@ -157,21 +158,21 @@ def replay(name: str, server: str, records: list[bytes], wait: int, log: Path) -
         )  # fmt: skip
 
 
-def listen(name: str, records: list[tuple[float, str, bytes]], key: str, log: Path) -> None:
-    """Someone who recorded the connection gets the pre-shared key, and tries
-    to read it (LES-9). They get nothing else, and have no network."""
-    identity, _, secret = key.strip().partition(":")
-    given = {"identity": identity, "key": secret, "records": [(program, data.hex()) for _, program, data in records]}
+def listen(name: str, records: list[tuple[float, str, bytes]], got: dict[str, str], log: Path) -> None:
+    """Someone who recorded the connection `got` a key, and tries to read it
+    (LES-9, LES-12). They get nothing else, and have no network."""
+    given = got | {"records": [(program, data.hex()) for _, program, data in records]}
     with open(log, "w") as out:
         subprocess.run([*closed("none"), "--rm", "--interactive", "--name", name, IMAGE, "python3", "/lab/eavesdropper.py"],
                        input=json.dumps(given), text=True, stderr=out, check=False, timeout=2 * TIMEOUT)  # fmt: skip
 
 
-def leak(directory: Path) -> Path:
-    """What someone has who got the pre-shared key (LES-9): of the run's files, the key and no other."""
+def leak(directory: Path, *files: str) -> Path:
+    """What someone has who got a key (LES-9, LES-12): of the run's files, these and no other."""
     leaked = directory / "leaked"
     leaked.mkdir()
-    (leaked / "client.psk").write_text((directory / "certs" / "client.psk").read_text())
+    for name in files or ("client.psk",):
+        (leaked / name).write_text((directory / "certs" / name).read_text())
     return leaked
 
 
@@ -263,6 +264,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
     names = ("-" if setup["sni"] == NO_SNI else host, "-" if setup["checks"] else host)  # said, and checked
     offered = "" if setup["alpn"] == NO_ALPN else setup["alpn"]
     hosts = [part for h in served for part in (h, f"/certs/{h}.crt", f"/certs/{h}.key")]
+    # Of the server's certificates, the one that it shows this client.
+    shown = host if setup["sni"] != NO_SNI and host in served else served[0]
+    between = "between" in (setup["leak"], setup["stolen"])
     fresh = "without" if setup["fresh"] else "with"
     of_the_server = [setup["server_tls"], setup["server_alpn"],
                      *numbers(setup["server_ciphers"], setup["server_groups"], setup["psk"], setup["fresh"])]  # fmt: skip
@@ -272,9 +276,7 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         with (
             open(logs["server"], "w") as server_log,
             open(logs["client"], "w") as client_log,
-            open(logs["attacker"], "w")
-            if setup["leak"] == "between" or setup["path"]
-            else contextlib.nullcontext() as attacker_log,
+            open(logs["attacker"], "w") if between or setup["path"] else contextlib.nullcontext() as attacker_log,
         ):
             asked = {"server": time.monotonic()}
             server = subprocess.Popen(
@@ -300,12 +302,18 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                 stderr=server_log,
             )
             wait_for(logs["server"], '"lab.listening"', server)
-            if setup["leak"] == "between":
+            if between:
+                got = [f"{shown}.crt", f"{shown}.key"] if setup["stolen"] else ["client.psk"]
+                keys = (
+                    ["-", fresh, *(f"/certs/{name}" for name in got)]
+                    if setup["stolen"]
+                    else [f"/certs/{got[0]}", fresh, "-", "-"]
+                )
                 # They take what the server takes, and offer it what the client offers: both are easy to find out.
                 asked["attacker"] = time.monotonic()
                 attacker = subprocess.Popen(
-                    container(attacker_name, f"container:{server_name}", leak(directory), "lab-between", BETWEEN, *of_the_server,
-                              "localhost", PORT, setup["tls"], names[0], *of_the_client, "/certs/client.psk", fresh),
+                    container(attacker_name, f"container:{server_name}", leak(directory, *got), "lab-between", BETWEEN, *of_the_server,
+                              "localhost", PORT, setup["tls"], names[0], *of_the_client, *keys),
                     stderr=attacker_log)  # fmt: skip
                 wait_for(logs["attacker"], '"lab.listening"', attacker)
             if setup["path"]:  # with nothing of the run's: what they change is there for anyone
@@ -337,15 +345,22 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     )
             if attacker is not None:
                 attacker.wait(timeout=2 * TIMEOUT)
-                if (
-                    setup["leak"] and '"side":"client"' not in logs["attacker"].read_text()
-                ):  # the server would wait in vain
+                if between and '"side":"client"' not in logs["attacker"].read_text():  # the server would wait in vain
                     subprocess.run(["podman", "stop", "--time", "0", server_name], check=False, capture_output=True)
             server.wait(timeout=2 * TIMEOUT)
-            if setup["leak"] == "later":  # when all is over; the lab is the path here too
+            if "later" in (setup["leak"], setup["stolen"]):  # when all is over; the lab is the path here too
                 heard = [event for name in ("client", "server") for event in events(name, logs[name])]
                 if connections := sent(heard):
-                    listen(attacker_name, connections[0], (certs / "client.psk").read_text(), logs["attacker"])
+                    if setup["stolen"]:
+                        got = {
+                            "certificate": (certs / f"{shown}.crt").read_text(),
+                            "key": (certs / f"{shown}.key").read_text(),
+                        }
+                    else:
+                        got = dict(
+                            zip(("identity", "key"), (certs / "client.psk").read_text().strip().split(":"), strict=True)
+                        )
+                    listen(attacker_name, connections[0], got, logs["attacker"])
         late = {p: stopped(f"lab-{ident}-{p}", t) for p, t in asked.items() if silent(p, logs[p])}
     finally:
         # And with the server, all that use its network: the client, and an attacker.
@@ -376,6 +391,8 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["lists"] and not setup["psk"]:
         title += f", and the client has {'new' if setup['lists'] == 'new' else 'old'} lists of revoked certificates"
+    title += {"": "", "later": ", and the server's key is stolen later",
+              "between": ", and someone in between has the server's key"}[setup["stolen"]]  # fmt: skip
     if setup["resume"]:
         title += ", twice"
     if setup["path"]:

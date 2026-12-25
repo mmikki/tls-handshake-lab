@@ -127,7 +127,7 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return (
             f"{'certificate' if e['skipped'] == 'everything' else 'name'} not checked",
             f"it is for {e['names']}",
-            False,
+            bool(e.get("side")),  # an attacker in between knows whom they connect to
         )
     if kind == "lab.reconnect" and e["program"] == "client":
         return "connects again", WITH[e["with"]], True
@@ -146,6 +146,8 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "has a recording", f"of the whole connection: {explain.counted(e['records'])}", True
     if kind == "lab.leaked":
         return f"gets the key for {e['identity']}", f"{e['key'][:16]}\u2026", True
+    if kind == "lab.stolen":
+        return "gets the server's key", f"for {e['subject']}", True
     if kind == "wire.opened":
         return f"reads the {'request' if e['sender'] == 'client' else 'answer'}", e["text"], False
     if kind == "wire.sealed":
@@ -220,12 +222,13 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
 
 def for_the_lab(model: dict) -> dict:
     """The harness's diagram, in the lab's words, and with the lab's groups."""
-    got_it = any(s["record"]["attributes"].get("event") == "lab.leaked" for s in model["steps"])
+    got_it = any(s["record"]["attributes"].get("event") in ("lab.leaked", "lab.stolen") for s in model["steps"])
+    stolen = any(s["record"]["attributes"].get("event") == "lab.stolen" for s in model["steps"])
     on_the_path = "on the path, and gets the key later" if got_it else "on the path, without keys"
     if any((s["source"], s["record"]["attributes"].get("event")) == (ATTACKER, "lab.psk") for s in model["steps"]):
         on_the_path = "with the client's key"
     if any(s["record"]["attributes"].get("side") for s in model["steps"]):
-        on_the_path = "in between, with the client's key"
+        on_the_path = f"in between, with the {'server' if stolen else 'client'}'s key"
     for participant in model["participants"]:
         participant["role"] = on_the_path if participant["id"] == ATTACKER else f"TLS {participant['id']}"
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
@@ -249,20 +252,33 @@ def story(timeline: list[dict], tls: str | None) -> list[tuple[float, str, dict]
     if not between(timeline):
         return told_of(timeline, tls)
     steps = []
+    how = "stolen" if any(e["event"] == "lab.stolen" for e in timeline) else "between"
     for number, half in halves(timeline).items():
-        role, prefix = SIDES[number], {"server": explain.SERVES, "client": explain.POSES}[SIDES[number]]
-        for t, program, event in told_of(half, tls, "between"):
+        role, prefix = SIDES[number], explain.WHO[how][SIDES[number]]
+        for t, program, event in told_of(half, tls, how, served(timeline)):
             who = event.get("from", program)  # who did it: of a message, its sender
-            if who == role and "about" in event and not event["event"].startswith("app."):
+            # What is said of the attacker by that name needs no word of who it is.
+            named = event["event"].startswith("app.") or event.get("about", {}).get("text", "").startswith(
+                "The attacker"
+            )
+            if who == role and "about" in event and not named:
                 event["about"] = {**event["about"], "text": f"{prefix}\n\n{event['about']['text']}"}
             event |= {way: ATTACKER for way in ("to", "from") if event.get(way) == role}
             steps.append((t, ATTACKER if program == role else program, event))
     return sorted(steps, key=lambda step: step[0])
 
 
-def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[tuple[float, str, dict]]:
+def served(timeline: list[dict]) -> str:
+    """The server's hosts, which an attacker in between doesn't name."""
+    return next((e["hosts"] for e in timeline if e["event"] == "lab.listening" and "hosts" in e), "")
+
+
+def told_of(
+    timeline: list[dict], tls: str | None, attacked: str = "", hosts: str = ""
+) -> list[tuple[float, str, dict]]:
     """The same, of a run whose attacker, if any, isn't in between. If this is
-    one half of a run with one who is, `attacked` says so."""
+    one half of a run with one who is, `attacked` says with whose key: between
+    (the client's) or stolen (the server's)."""
     told = [m for program in PEERS for m in messages(timeline, program)]
     posed = posing(timeline)
     attack = POSING if posed else ATTACK
@@ -283,7 +299,7 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
     for received, sent in unread(told):  # it is one that the other side sent, so it isn't an arrow of its own
         steps[received][2]["message"] = steps[sent][2]["message"]
         steps[sent][2][f"read_by_{told[received]['program']}"] = False
-    hosts = next((e["hosts"] for e in timeline if e["event"] == "lab.listening" and "hosts" in e), "")
+    hosts = hosts or served(timeline)
     refused = any(e["event"] == "tls.no_alpn" for e in timeline)  # a client without ALPN
     by_id = any(e["event"] == "tls.session" for e in timeline)  # the server remembers TLS 1.2's sessions
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
@@ -319,6 +335,8 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
             read_early.add((e["program"], connection[e["program"]]))
         if e["event"] == "lab.failed" and (e["program"], connection[e["program"]]) in read_early:
             e = {**e, "read_early": True}
+        if e["event"] == "wire.sealed" and any(other["event"] == "lab.stolen" for other in timeline):
+            e = {**e, "by_certificate": True}
         if e["event"] == "cert.unchecked":
             e = {**e, "names": shown[0]}  # the server's comes before the client's own
         if e["event"] == "tls.sni" and by_key:
@@ -334,7 +352,9 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
         # The secrets are told with where they come from, by keys() below.
         if e["event"] not in ("mbedtls.debug", "tls.secret", "wire.record") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
-            fields = {k: v for k, v in e.items() if k not in ("t", "program", "attacked", "read_early")}
+            fields = {
+                k: v for k, v in e.items() if k not in ("t", "program", "attacked", "read_early", "by_certificate")
+            }
             if e["event"] == "wire.changed":
                 fields["details"] = {state: fields.pop(state) for state in ("was", "now")}
             now = connection[e["program"]]
