@@ -489,7 +489,7 @@ DEFAULTS = {name: next(iter(choice.options)) for name, choice in CHOICES.items()
 # differs from the defaults).
 LESSONS = [
     ("Start here", "A client and a server that get along, in TLS 1.3 and in 1.2. The rest changes something in these.", [
-        ("A handshake that works", "Every message, and the client's checks of the certificate.", {}),
+        ("A handshake that works", "Every message, from the hello to the answer. Tick \"Checks of the certificates\" above the diagram to see how the client checks who the server is.", {}),
         ("The older handshake", "TLS 1.2: more round trips, and the certificate is there for anyone to read.",
          {"tls": "1.2"}),
     ]),
@@ -521,7 +521,7 @@ LESSONS = [
         ("No version in common", "The client has only TLS 1.2, and the server no longer takes it: it refuses at once.",
          {"tls": "1.2", "server_tls": "1.3"}),
     ]),
-    ("Is the certificate good?", "The client checks each one up to a CA that it trusts, or should.", [
+    ("Is the certificate good?", "The client checks each one up to a CA (certificate authority) that it trusts, or should.", [
         ("A longer chain, in RSA", "Two intermediates to check, and a Certificate message several times larger.",
          {"key": "rsa3072", "ca_key": "rsa3072", "intermediates": "2"}),
         ("A forged certificate", "The signature doesn't verify. The server never learns why the client left.",

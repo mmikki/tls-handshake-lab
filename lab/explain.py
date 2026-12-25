@@ -253,14 +253,14 @@ def server_hello(f: dict, tls13: bool) -> dict:
     if tls13 and "key_share" not in f:
         return about(
             text + "\n\nIt has no key share, as they do no fresh key exchange. Both now make the same keys from the pre-shared one and "
-            "the two hellos, and everything after this is encrypted. But the hellos are there for anyone to read, so the "
+            "the two hellos, and the rest of the handshake is encrypted. But the hellos are there for anyone to read, so the "
             "pre-shared key is all that keeps this connection secret, for as long as someone keeps a recording of it.",
             (8446, "4.1.3"), (8446, "4.2.9"), (8446, "7.1"), (8446, "2.2"),
         )  # fmt: skip
     if tls13:
         return about(
             text + f"\n\nIts own key share ({f.get('key_share')}) completes the key exchange: from the other's public key "
-            "and its own private one, each side now computes the same secret. Everything after this is encrypted.",
+            "and its own private one, each side now computes the same secret. The rest of the handshake is encrypted, and all that comes after it.",
             (8446, "4.1.3"), (8446, "7.1"), *([(8446, "4.2.11")] if "psk" in f else []),
         )  # fmt: skip
     rfc = []
@@ -550,7 +550,7 @@ def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
         if tls13:
             return about(
                 "It means nothing in TLS 1.3. It is sent only so that the handshake looks like TLS 1.2 to network "
-                "equipment that would otherwise block it.", (8446, "D.4"),
+                "equipment that would otherwise block it. As it says nothing, it isn't encrypted.", (8446, "D.4"),
             )  # fmt: skip
         return about(f"The {sender} says: everything I send after this is encrypted.", (5246, "7.1"))
     if name == "EncryptedExtensions":

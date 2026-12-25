@@ -196,6 +196,25 @@ def test_the_checks_are_shown_from_the_start():
     assert "This page shows secrets on purpose" in page  # SEC-2
 
 
+def test_a_missing_intermediate_is_not_called_a_bad_signature():
+    directory, _ = run(broken="missing-intermediate")
+    model = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))
+    (refused,) = [s for s in model["steps"] if s["label"] == "api.example refused"]
+    assert refused["detail"] == "It isn't linked to a root that is trusted" and refused["style"] == "rejected"
+    assert "correctly signed" not in " ".join(str(s["detail"]) for s in model["steps"])
+
+
+@pytest.mark.parametrize("fresh", ["", "none"])
+def test_what_is_in_the_clear_after_the_hellos_is_not_said_to_be_encrypted(fresh):
+    directory, _ = run(psk="same", fresh=fresh)
+    _, drawn = arrows(directory)
+    said = {s["label"]: " ".join(s["about"]["text"]) for s in drawn if s.get("about")}
+    assert "rest of the handshake is encrypted" in said["ServerHello"]
+    assert "it isn't encrypted" in said["ChangeCipherSpec"]
+    in_the_clear = [s["label"] for s in drawn if "encrypted=True" not in str(s["detail"])]
+    assert set(in_the_clear) == {"ClientHello", "ServerHello", "ChangeCipherSpec"}
+
+
 def test_an_alert_the_client_cannot_read_says_so():
     directory, _ = run(client_auth="required", client_cert="expired")
     _, drawn = arrows(directory)
