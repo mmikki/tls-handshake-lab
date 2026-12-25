@@ -58,6 +58,7 @@ python3 lab/run.py --resume yes                       # connects again with a ti
 python3 lab/run.py --resume yes --early replayed      # early data, and an attacker who sends a copy of it
 python3 lab/run.py --psk same --fresh none --leak later  # a pre-shared key alone, and who gets it later
 python3 lab/run.py --psk same --leak between          # someone in between has the key, and changes what is said
+python3 lab/run.py --tls 1.3,1.2 --path older         # someone on the path strikes TLS 1.3 out of the client's offer
 python3 lab/run.py --setup my-setup.json              # one saved from the web application
 python3 lab/run.py --help                             # every choice
 ```

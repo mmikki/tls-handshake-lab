@@ -256,7 +256,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         with (
             open(logs["server"], "w") as server_log,
             open(logs["client"], "w") as client_log,
-            open(logs["attacker"], "w") if setup["leak"] == "between" else contextlib.nullcontext() as attacker_log,
+            open(logs["attacker"], "w")
+            if setup["leak"] == "between" or setup["path"]
+            else contextlib.nullcontext() as attacker_log,
         ):
             asked = {"server": time.monotonic()}
             server = subprocess.Popen(
@@ -290,6 +292,13 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                               "localhost", PORT, setup["tls"], names[0], *of_the_client, "/certs/client.psk", fresh),
                     stderr=attacker_log)  # fmt: skip
                 wait_for(logs["attacker"], '"lab.listening"', attacker)
+            if setup["path"]:  # with nothing of the run's: what they change is there for anyone
+                asked["attacker"] = time.monotonic()
+                attacker = subprocess.Popen(
+                    [*closed(f"container:{server_name}"), "--name", attacker_name, IMAGE,
+                     "python3", "/lab/changer.py", BETWEEN, "localhost", PORT, setup["path"]],
+                    stderr=attacker_log)  # fmt: skip
+                wait_for(logs["attacker"], '"lab.listening"', attacker)
             # The client can't tell: whoever is on the path decides where its connection ends.
             port = BETWEEN if attacker else PORT
             asked["client"] = time.monotonic()
@@ -312,7 +321,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
                     )
             if attacker is not None:
                 attacker.wait(timeout=2 * TIMEOUT)
-                if '"side":"client"' not in logs["attacker"].read_text():  # the server would wait in vain
+                if (
+                    setup["leak"] and '"side":"client"' not in logs["attacker"].read_text()
+                ):  # the server would wait in vain
                     subprocess.run(["podman", "stop", "--time", "0", server_name], check=False, capture_output=True)
             server.wait(timeout=2 * TIMEOUT)
             if setup["leak"] == "later":  # when all is over; the lab is the path here too
@@ -347,6 +358,9 @@ def run(given: dict[str, str]) -> tuple[Path, list[dict]]:
         title += f" (the client checks {'no name' if setup['checks'] == 'no-name' else 'nothing'})"
     if setup["resume"]:
         title += ", twice"
+    if setup["path"]:
+        title += ", and someone on the path strikes out the newer version"
+        title += " and wipes out the server's mark" if setup["path"] == "unmarked" else ""
     if setup["early"]:
         title += f", with early data: {CHOICES['early'].options[setup['early']]}"
     write_capture(timeline, directory)

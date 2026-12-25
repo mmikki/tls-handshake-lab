@@ -12,6 +12,7 @@
 #include <mbedtls/oid.h>
 #include <mbedtls/version.h>
 #include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
 
 static void put_string(const char *s, size_t len)
 {
@@ -642,7 +643,11 @@ void lab_split(char *text, const char *list[LAB_MAX_ALPN + 1])
 int lab_fail(const char *what, int ret)
 {
     char text[160] = "", code[16];
-    mbedtls_strerror(ret, text, sizeof text);
+    if (ret == PSA_ERROR_INVALID_SIGNATURE) { // one of PSA's, for which mbedtls_strerror has no words
+        snprintf(text, sizeof text, "PSA - The signature doesn't fit");
+    } else {
+        mbedtls_strerror(ret, text, sizeof text);
+    }
     snprintf(code, sizeof code, "-0x%04X", (unsigned)-ret);
     lab_event("lab.failed", "what", what, "code", code, "error", text, NULL);
     return 1;

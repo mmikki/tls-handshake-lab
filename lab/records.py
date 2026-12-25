@@ -26,6 +26,7 @@ from messages import (
     as_attacker,
     as_client,
     between,
+    changed,
     posing,
     rejoined,
 )
@@ -77,6 +78,10 @@ def copied(timeline: list[dict]) -> list[dict]:
     """The records of the attacker, who has no keys. So of an encrypted one,
     it knows only what anyone can see."""
     found = []
+    for e in changed(timeline):  # what they pass on as it is isn't told
+        for t, way, record in ((e["t"] - 2 * JUST_BEFORE, "received", e["was"]), (e["t"], "sent", e["now"])):
+            data = bytes.fromhex(record)
+            found.append(seen(t, ATTACKER, 1, way, data) | {"holds": holds(data[0], data[HEADER:])})
     for e in timeline:
         if e["program"] == ATTACKER and e["event"] == "wire.record":
             data = bytes.fromhex(e["bytes"])

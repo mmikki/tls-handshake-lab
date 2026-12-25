@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **Someone on the path who wants an older TLS:** three lessons, and an option for
+  setups of your own. The attacker has no key, and strikes TLS 1.3 out of the
+  client's offer. The client notices by a mark that the server leaves, or by the
+  server's signature if they wipe out the mark too. A server that has only TLS 1.2
+  leaves no mark, and then the two end up with different keys.
 - **A copy of early data that comes too late:** a lesson, and an option for setups
   of your own. The attacker waits for seven seconds, and the ticket's age gives
   the copy away. The run takes that much longer.

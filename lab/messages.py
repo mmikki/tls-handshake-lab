@@ -22,7 +22,7 @@ MESSAGES = {1: "ClientHello", 2: "ServerHello", 4: "NewSessionTicket", 5: "EndOf
             16: "ClientKeyExchange", 20: "Finished"}  # fmt: skip
 ALERTS = {0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 40: "handshake_failure", 41: "no_certificate",
           42: "bad_certificate", 43: "unsupported_certificate", 45: "certificate_expired", 46: "certificate_unknown",
-          48: "unknown_ca", 50: "decode_error", 51: "decrypt_error", 70: "protocol_version", 80: "internal_error",
+          47: "illegal_parameter", 48: "unknown_ca", 50: "decode_error", 51: "decrypt_error", 70: "protocol_version", 80: "internal_error",
           109: "missing_extension", 112: "unrecognized_name", 115: "unknown_psk_identity", 116: "certificate_required",
           120: "no_application_protocol"}  # fmt: skip
 
@@ -58,6 +58,11 @@ def between(timeline: Iterable[dict]) -> bool:
     """Whether the run has an attacker in between, who is the server to the
     client and the client to the server. Their events say which (src/between.c)."""
     return any(e["program"] == ATTACKER and "side" in e for e in timeline)
+
+
+def changed(timeline: Iterable[dict]) -> list[dict]:
+    """What someone on the path changed on its way (lab/changer.py)."""
+    return [e for e in timeline if e["event"] == "wire.changed"]
 
 
 # Of each of the two connections of such a run, whom the attacker is there.
@@ -262,14 +267,33 @@ class Reader:
         self.found.append(self.last)
 
 
+def passed_on(altered: list[dict]) -> list[dict]:
+    """The messages that someone on the path changed, as they read and sent them.
+    The rest they pass on as it is, so it goes from one side to the other."""
+    found, around = [], 1e-6  # seconds: they read it, change it and send it
+    for e in altered:
+        for t, way, peer, record in ((e["t"] - around, "received", e["sender"], e["was"]),
+                                     (e["t"] + around, "sent", PEERS[e["sender"]], e["now"])):  # fmt: skip
+            data = bytes.fromhex(record)[5:]
+            name = MESSAGES[data[0]]
+            found.append({"t": t, "program": ATTACKER, "connection": 1, "peer": peer, "way": way, "message": name,
+                          "encrypted": False, "bytes": data, "fields": decode(name, data, False)})  # fmt: skip
+    return found
+
+
 def messages(events: Iterable[dict], program: str) -> list[dict]:
     """What `program` sent and received, in its own order."""
     events = list(events)
     if between(events):
         return rejoined(messages, events, program)
+    altered = changed(events)
+    if altered and program == ATTACKER:
+        return passed_on(altered)
     posed = posing(events)
     if posed and program == ATTACKER:
         return as_attacker(messages(as_client(events), "client"))
     reader = Reader(program, POSING if posed else ATTACK)
     found = [m for e in events if e["program"] == program for m in reader.feed(e)]
-    return found + reader.finish()
+    found += reader.finish()
+    theirs = {bytes.fromhex(e[state])[5:] for e in altered for state in ("was", "now")}
+    return [m | {"peer": ATTACKER} if m["bytes"] in theirs else m for m in found]

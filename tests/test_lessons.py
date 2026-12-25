@@ -166,6 +166,19 @@ LESSONS = {
         WORKED | {TRIPS: "2", VERSION: "TLS 1.2"},
         lambda t: messages(t, "client")[0]["fields"]["versions"] == "TLS 1.3, TLS 1.2",
     ),
+    "TLS 1.3, struck out": (
+        {ALERTS: "illegal_parameter, from the client", CHECKED: "0", VERSION: "TLS 1.2"},
+        lambda t: "downgrade" in next(m["fields"] for m in messages(t, "client") if m["message"] == "ServerHello"),
+    ),
+    "The mark wiped out too": (
+        {ALERTS: "decrypt_error, from the client", CHECKED: "3", VERSION: "TLS 1.2"},
+        lambda t: "downgrade" not in next(m["fields"] for m in messages(t, "client") if m["message"] == "ServerHello"),
+    ),
+    "No mark to wipe out": (
+        {ALERTS: "bad_record_mac, from the server", VERSION: "TLS 1.2"},
+        lambda t: [e["what"] for e in find(t, "wire.changed", "attacker")] == ["offer"]
+        and len({e["secret"] for e in t if e["event"] == "tls.secret"}) == 2,
+    ),
     "No version in common": (
         {ALERTS: "protocol_version, from the server", CHECKED: "0"},
         lambda t: not find(t, "tls.sni", "server"),

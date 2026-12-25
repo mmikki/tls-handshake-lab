@@ -19,7 +19,7 @@ from causes import causes, unread
 from choices import ages, choices
 from compare import failures, worked
 from keys import keys
-from messages import ATTACK, ATTACKER, PEERS, POSING, SIDES, between, halves, messages, posing
+from messages import ATTACK, ATTACKER, PEERS, POSING, SIDES, between, changed, halves, messages, posing
 from records import records
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "build" / "tools"))
@@ -131,6 +131,10 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
         return "connects again", WITH[e["with"]], True
     if kind == "wire.copied":
         return "sends a copy", f"of what the client sent first: {explain.counted(e['records'])}", True
+    if kind == "wire.changed":
+        if e["what"] == "offer":
+            return "strikes out TLS 1.3", "from what the client offers", False
+        return "wipes out the mark", "in the server's random value", False
     if kind == "wire.waits":
         return "has a copy, and waits", f"for {e['seconds']} seconds", True
     if kind == "tls.ticket_age":
@@ -270,6 +274,7 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
 
     early = {m["connection"] for m in told if m["message"] == "ClientHello" and "early_data" in m["fields"]}
     offered = {m["connection"]: m["fields"].get("versions", "") for m in told if m["message"] == "ClientHello"}
+    struck = bool(changed(timeline))
     tls13 = tls == "1.3" or (tls is None and "TLS 1.3" in offered.get(1, ""))
     why = causes(timeline)
     steps = [(m["t"], m["program"], message_event(m, why.get((m["program"], m["t"])))) for m in told]
@@ -282,7 +287,7 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
     by_key = any(e["event"] == "lab.psk" for e in timeline)  # instead of certificates
     for m, (_, _, event) in zip(told, steps, strict=True):
         fields = {**m["fields"], **event, "by_key": by_key, "by_id": by_id, "offered": offered.get(m["connection"], ""),
-                  "no_version": tls is None, "early_offered": m["connection"] in early, "hosts": hosts, "refused": refused}  # fmt: skip
+                  "no_version": tls is None, "early_offered": m["connection"] in early, "hosts": hosts, "refused": refused, "struck": struck}  # fmt: skip
         who, name = sender(m), event["message"]
         if posed and who == ATTACKER:
             about = explain.message(name, "client", fields, tls13)
@@ -328,6 +333,8 @@ def told_of(timeline: list[dict], tls: str | None, attacked: str = "") -> list[t
         if e["event"] not in ("mbedtls.debug", "tls.secret", "wire.record") and "t" in e:
             level = "error" if e["event"] in ("lab.failed", "lab.timeout") else "info"
             fields = {k: v for k, v in e.items() if k not in ("t", "program", "attacked", "read_early")}
+            if e["event"] == "wire.changed":
+                fields["details"] = {state: fields.pop(state) for state in ("was", "now")}
             now = connection[e["program"]]
             forgotten = (
                 "key" if by_key and now in resumed else "certificate" if now in resumed and now - 1 in asked else ""
@@ -366,7 +373,7 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
     steps = story(timeline, tls)
     path, page = directory / "run.db", directory / "handshake.html"
     failed = failures(timeline)
-    order = ("client", ATTACKER, "server") if between(timeline) else tuple(PEERS)
+    order = ("client", ATTACKER, "server") if between(timeline) or changed(timeline) else tuple(PEERS)
     programs = [p for p in order if any(e["program"] == p for e in timeline)] or list(PEERS)[:2]
     journal = Journal(path)
     try:

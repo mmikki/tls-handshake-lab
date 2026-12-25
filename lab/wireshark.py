@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from keys import connections, dumps
-from messages import ATTACK, ATTACKER, POSING, as_client, between, halves, posing
+from messages import ATTACK, ATTACKER, POSING, as_client, between, changed, halves, posing
 
 CAPTURE, KEYS = "capture.pcapng", "keys.log"
 COMMENT = (
@@ -32,7 +32,9 @@ RAW_IP = 101  # the link type of packets that begin with IP
 
 def sent(timeline: list[dict]) -> list[list[tuple[float, str, bytes]]]:
     """For each connection, (time, program, record) of each record sent. An
-    attacker in between is the server on one, and the client on the other."""
+    attacker in between is the server on one, and the client on the other. If
+    someone on the path changed something, there are two as well: what the
+    client sent and got, and what the server did."""
     if between(timeline):
         return [records for half in halves(timeline).values() for records in sent(half)]
     found: list[list[tuple[float, str, bytes]]] = []
@@ -50,7 +52,18 @@ def sent(timeline: list[dict]) -> list[list[tuple[float, str, bytes]]]:
               if e["event"] == "wire.record" and e["way"] == "sent"]  # fmt: skip
     if copies:
         found[ATTACK - 1] += copies
+    if altered := changed(timeline):
+        found = [as_seen_by(program, found[0], altered) for program in ("client", "server")]
     return [sorted(records, key=lambda r: r[0]) for records in found if records]
+
+
+def as_seen_by(
+    program: str, records: list[tuple[float, str, bytes]], altered: list[dict]
+) -> list[tuple[float, str, bytes]]:
+    """A connection's records, those of the other side as they came to `program`."""
+    came = {bytes.fromhex(e["was"]): (e["t"], bytes.fromhex(e["now"])) for e in altered if e["sender"] != program}
+    return [(came[data][0], who, came[data][1]) if who != program and data in came else (t, who, data)
+            for t, who, data in records]  # fmt: skip
 
 
 def key_log(timeline: list[dict]) -> str:

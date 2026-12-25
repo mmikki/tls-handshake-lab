@@ -207,8 +207,9 @@ def hello(body: Bytes, message: str) -> dict:
     if message == "ClientHello":
         fields["legacy_version"] = fields.pop("version")
         fields.setdefault("versions", fields["legacy_version"])
-        # With a ticket the ID is a new one, only for the server to send back; in TLS 1.3 it means nothing.
-        if fields["versions"] == "TLS 1.2" and fields["session_id"] and "ticket" not in fields:
+        # With a ticket the ID is a new one, only for the server to send back; in TLS 1.3 it means nothing. A key share
+        # says that the client has TLS 1.3, even if someone on the path struck out the offer.
+        if fields["versions"] == "TLS 1.2" and fields["session_id"] and not {"ticket", "key_share"} & set(fields):
             fields["session"] = f"{fields['session_id'][:16]}\u2026"
     else:
         fields["retry"] = message == "HelloRetryRequest"

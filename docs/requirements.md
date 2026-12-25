@@ -39,6 +39,8 @@ specification's.
   keys and early data.
 - What an attacker can do with a copy of early data, or with a pre-shared key
   that leaked.
+- What someone on the path can do who has neither: try to make the two speak an
+  older TLS.
 - A web application to set up and run scenarios, and the reports that
   explain them.
 - Running everything locally in Podman containers.
@@ -145,6 +147,7 @@ IDs are permanent. If a requirement is dropped, its ID is not reused.
 | LES-7 | C | **HelloRetryRequest, resumption, and a pre-shared key** (CFG-9). | done: seven lessons on the page (`tests/test_lessons.py`) |
 | LES-8 | C | **Early data and its copies:** a request sent before the handshake is over; a server that refuses it; and someone on the path who sends it again, to a server that does it twice and to one that doesn't, or too late for Mbed TLS to take it. The one on the path is a program of its own, without keys. | done: five lessons on the page (`lab/attacker.py`, `tests/test_early_data.py`, `tests/test_lessons.py`) |
 | LES-9 | C | **A pre-shared key that leaks:** someone recorded a connection and gets the key later. With a fresh key exchange they can read nothing of it (forward secrecy), and without one all of it. The one who listens is a program of its own, which has only the recording and the key. From then on, whoever has the key can connect as the client, with fresh keys or without; and someone on the path can be each side to the other, and read and change what they say. | done: four lessons on the page (`lab/eavesdropper.py`, `tests/test_psk_alone.py`, `tests/test_impostor.py`, `src/between.c`, `tests/test_between.py`, `tests/test_lessons.py`) |
+| LES-10 | C | **A forced older version:** someone on the path, without keys, strikes TLS 1.3 out of the client's offer, and each side that notices says so: the client by the server's mark, by the server's signature if the mark is wiped out too, and the server by the client's `Finished` if it has only TLS 1.2 and leaves no mark. | done: three lessons on the page (`lab/changer.py`, `tests/test_path.py`, `tests/test_lessons.py`) |
 
 ## 5. Security
 

@@ -261,7 +261,21 @@ def server_hello(f: dict, tls13: bool) -> dict:
             (8446, "4.1.3"), (8446, "7.1"), *([(8446, "4.2.11")] if "psk" in f else []),
         )  # fmt: skip
     rfc = []
-    if "TLS 1.3" in f.get("offered", ""):
+    if f.get("struck") and "downgrade" in f:
+        text += (
+            "\n\nThe hello that reached the server has no TLS 1.3 in it, so the server takes the client for an older one. But it has TLS 1.3 "
+            "itself, so it ends its random value with a mark, the letters DOWNGRD. It does that for every client that asks for less. "
+            "One that really is older doesn't know the mark. One that did offer TLS 1.3 knows by it that someone struck out the offer."
+        )
+        rfc = [(8446, "4.1.3"), (8446, "D.2")]
+    elif f.get("struck"):
+        text += (
+            "\n\nThis server has only TLS 1.2, so it leaves no mark, and the client can't tell yet that its hello was changed. The attacker has "
+            "gained nothing: the two would have spoken TLS 1.2 anyway. But TLS lets no change of the handshake pass, not even one "
+            "that makes no difference."
+        )
+        rfc = [(8446, "4.1.3"), (8446, "D.1")]
+    elif "TLS 1.3" in f.get("offered", ""):
         text += (
             "\n\nThe client would rather have spoken TLS 1.3, but this server doesn't have it. It doesn't say so: it passes "
             "over the extension that it doesn't know, and answers with the version it has. The key share that the client "
@@ -391,6 +405,7 @@ ALERTS = {
     "but a server needn't send it.",
     "unknown_psk_identity": "The server has no key by the name that the client gave. That tells anyone who asks which names "
     "it knows, so a server may answer as if the key was wrong instead.",
+    "illegal_parameter": "Something in a message is well formed, but can't be right here. So the {sender} refuses to go on.",
     "bad_record_mac": "A record didn't decrypt, or its integrity check failed. It could be an attack, so the "
     "connection ends at once.",
 }
@@ -426,6 +441,8 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
         return about(text, (8446, "6.2"), (8446, "A.2"), more)
     if f.get("early_skip"):
         return about(text, (8446, "6.2"), (8446, "4.2.10"))
+    if f.get("struck") and (told := struck_out(name, sender, f)):
+        return about(*told)
     if name == "protocol_version":
         return about(text, (5246, "7.2.2"), (8446, "D.2"))
     if name == "handshake_failure" and f.get("no_version"):
@@ -455,12 +472,45 @@ def alert(name: str, sender: str, f: dict, tls13: bool) -> dict:
     return about(text, (5246, "7.2.1" if closing else "7.2.2"))
 
 
+def struck_out(name: str, sender: str, f: dict) -> tuple | None:
+    """How a side finds out that someone on the path struck out TLS 1.3, if this alert says so."""
+    text = ALERTS.get(name, "").replace("{sender}", sender)
+    if f.get("cause"):
+        text += f"\n\nWhat caused it here: {f['cause']}."
+    if name == "illegal_parameter":
+        return (
+            text + " The client did offer TLS 1.3. So someone on the way must have struck it out, and the client stops, before it has "
+            "sent anything that matters.\n\nThe server can't tell. To it, this looks like a client that has only TLS 1.2, and that is why "
+            "it leaves the mark for the client to judge.", (8446, "4.1.3"), (8446, "6.2"),
+        )  # fmt: skip
+    if name == "decrypt_error" and sender == "client":
+        text = (
+            "The client couldn't verify the server's signature, so it refuses to go on."
+            + (f"\n\nWhat caused it here: {f['cause']}." if f.get("cause") else "")
+            + "\n\nThe server signs its key share together with both random values. The "
+            "attacker changed the end of the server's, so the client checked the signature against other bytes than the server had signed. "
+            "To sign the changed ones, the attacker would need the key of the server's certificate.\n\nSo the mark is safe in TLS 1.2, "
+            "though that version knows nothing of it: it sits in a field that was always signed."
+        )
+        return text, (8446, "4.1.3"), (8422, "5.4"), (5246, "7.2.2")
+    if name == "bad_record_mac":
+        return (
+            text + "\n\nNobody damaged that message on the way. Both sides make the keys from a hash of the handshake so far (the extended master secret), "
+            "and the client's hello isn't the one that the server got. So each side has keys of its own, and the server can't open what the client "
+            "encrypted.\n\nWithout that hash in the keys it would have come out a moment later: the Finished is a checksum of every "
+            "message, and each side compares it with its own.", (7627, "4"), (5246, "7.4.9"), (5246, "7.2.2"),
+        )  # fmt: skip
+    return None
+
+
 POSES = "This is the attacker, who runs an ordinary TLS client with the leaked key. What is said of the client here goes for them."
 SERVES = "This is the attacker, who is the server on this connection, with the leaked key. What is said of the server here goes for them."
 
 
 def message(name: str, sender: str, f: dict, tls13: bool) -> dict | None:
     """`f` holds the message's fields."""
+    if sender == "attacker" and f.get("struck"):
+        return on_the_way(name)
     if sender == "attacker" and (told := from_the_attacker(name, tls13)):
         return told
     if name.startswith("Alert "):
@@ -603,6 +653,20 @@ def early_data(sender: str, f: dict) -> dict:
             "the connection."
         )
     return about(text, (8446, "2.3"), (8446, "4.2.10"), (8446, "8"), (8446, "E.5"))
+
+
+def on_the_way(name: str) -> dict:
+    """A message that someone on the path changed, as they send it on."""
+    if name == "ClientHello":
+        return about(
+            "The client's hello as the server gets it. Only the list of versions is another: TLS 1.3 isn't in it. The rest is as the client "
+            "wrote it, down to its random value and the key share, which TLS 1.2 has no use for. Nothing in it tells the server that "
+            "it was changed.", (8446, "4.2.1"), (8446, "D.2"),
+        )  # fmt: skip
+    return about(
+        "The server's hello as the client gets it, with zeros where the mark was. The client offered TLS 1.3 and is answered with 1.2, which is "
+        "what an older server does. So it goes on, for now.", (8446, "4.1.3"), (8446, "D.1"),
+    )  # fmt: skip
 
 
 def from_the_attacker(name: str, tls13: bool) -> dict | None:
@@ -940,6 +1004,19 @@ def event(e: dict, tls13: bool, certificate_asked: bool = False, forgotten: str 
             "had answered. Now they open a connection of their own and send the same bytes. They have no key, "
             "no ticket's secret and no certificate: in the lab, they get nothing but those bytes.\n\nIt needn't be a break-in: "
             "whoever runs a network that the client uses can do this.", *([(8446, "8"), (8446, "E.5")] if tls13 else []),
+        )  # fmt: skip
+    if kind == "wire.changed" and e["what"] == "offer":
+        return about(
+            "The client offers TLS 1.3 and 1.2, and the attacker leaves only 1.2. They need no key for it, as the hello is in the clear: there "
+            "is nothing yet to encrypt it with. Everything else they pass on as it is.\n\nWhy would they? An older version has "
+            "weaknesses that a newer one doesn't. In TLS 1.2 the certificates are there to read, and some servers still take old ciphers with "
+            "it. Such downgrade attacks have worked: on SSL 2.0, which didn't check the handshake, and later on browsers that tried again with an older version when a newer one failed.",
+            (8446, "4.1.3"), (8446, "4.2.1"),
+        )  # fmt: skip
+    if kind == "wire.changed":
+        return about(
+            "The attacker knows what the mark is for, and writes zeros over it. The server's hello is in the clear too, so nothing stops them "
+            "here.", (8446, "4.1.3"),
         )  # fmt: skip
     if kind == "wire.waits":
         return about(
