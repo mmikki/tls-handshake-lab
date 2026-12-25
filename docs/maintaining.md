@@ -4,7 +4,7 @@
 
 `scripts/check.sh` runs what a pull request must pass: the style, every test,
 and that the patches change nothing in Mbed TLS but the events. It takes about
-ten minutes. The tests need Python's `cryptography` on the host; the lab doesn't.
+five minutes. The tests need Python's `cryptography` on the host; the lab doesn't.
 
 Tests that look at the same setup share one run of it. A test that changes the
 lab (with `monkeypatch`), or asks for `own_run`, gets a run of its own. With
