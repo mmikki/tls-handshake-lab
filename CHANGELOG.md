@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **The lessons are in groups** on the page, in an order to learn from, and each
+  group says what it is about. The lessons themselves are the same.
+- **Picking a lesson** goes straight to its setup, with what to look for and a button
+  to run it.
+
 ## [0.4.0] - 2026-12-25
 
 Three things that a client or a server notices, or doesn't: a certificate that

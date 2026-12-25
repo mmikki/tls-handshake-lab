@@ -9,6 +9,7 @@ import urllib.parse
 
 import pytest
 import web
+from scenario import PRESETS
 
 WARNINGS = (
     "host",
@@ -90,13 +91,46 @@ def test_the_page_offers_each_choice_with_its_explanation(lab):
     assert "script" not in text
 
 
-@pytest.mark.parametrize("preset", web.PRESETS, ids=lambda p: p[0])
+def test_the_lessons_are_in_their_groups(lab):
+    _, text = ask(lab, "GET", "/")
+    nav = re.search(r'<nav class="lessons".*?</nav>', text, re.DOTALL)[0]
+    groups = [
+        (
+            html.unescape(title),
+            html.unescape(about),
+            [html.unescape(t) for t in re.findall(r"<strong>(.*?)</strong>", rest)],
+        )
+        for title, about, rest in re.findall(r"<h3>(.*?)</h3><p>(.*?)</p>(.*?)(?=<h3>|</nav>)", nav, re.DOTALL)
+    ]
+    assert groups == [(title, about, [lesson[0] for lesson in lessons]) for title, about, lessons in web.LESSONS]
+    assert groups[0][2][0] == "A handshake that works"
+
+
+@pytest.mark.parametrize("preset", PRESETS, ids=lambda p: p[0])
 def test_a_lesson_fills_the_form(lab, preset):
     setup = web.DEFAULTS | preset[2]
     assert web.read_setup(web.query(setup)[1:]) == setup
     _, text = ask(lab, "GET", "/" + web.query(setup))
     assert on_the_page(text) == setup
     assert text.count("aria-current") == 1
+    # The lesson's link goes to the setup, where the page says which lesson it is.
+    assert f'<a href="/{html.escape(web.query(setup))}#setup" aria-current="true">' in text
+    form = text.partition('<h2 id="setup">')[2]
+    box = html.unescape(re.search(r'<section class="lesson".*?<button>Run this lesson</button>', form, re.DOTALL)[0])
+    assert preset[0] in box and preset[1] in box
+    assert warned(box) == warned(text) and text.count('id="warned"') <= 1
+
+
+def test_a_setup_that_is_no_lesson_does_not_claim_to_be_one(lab):
+    _, text = ask(lab, "GET", "/" + web.query(web.DEFAULTS | {"broken": "expired"}))
+    assert "aria-current" not in text and 'class="lesson"' not in text and "Run the handshake" in text
+
+
+def test_a_warning_for_both_versions_stays_by_the_button_for_both(lab):
+    setup = web.DEFAULTS | {"ciphers": "aes128", "server_ciphers": "chacha20"}
+    _, text = ask(lab, "GET", "/" + web.query(setup, both=True))
+    end = text.partition('<section class="lesson"')[2].partition("</form>")[0]
+    assert warned(text)[0] and end.index("Run this lesson") < end.index('id="warned"') < end.index('name="both"')
 
 
 @pytest.mark.parametrize("sni, ending", [("shop.example", "passed"), ("other.example", "failed")])
@@ -273,7 +307,7 @@ def test_the_next_run_is_shown_beside_the_one_before(lab):
     _, text = ask(lab, "GET", link)
     assert f'name="against" value="{ident}"' in text and 'value="1.2" selected' in text
     lessons = re.findall(r'<a href="/([^"]+)"[^>]*><strong>', text)
-    assert len(lessons) == len(web.PRESETS) and all(f"against={ident}" in lesson for lesson in lessons)
+    assert len(lessons) == len(PRESETS) and all(f"against={ident}" in lesson for lesson in lessons)
     second = start(lab, {"tls": "1.2", "broken": "expired", "against": ident})[0].headers["Location"]
     assert re.fullmatch(rf"/compare/{ident}/{web.RUN.pattern}", second)
     assert "the server&#x27;s certificate has expired" in ask(lab, "GET", second)[1]
