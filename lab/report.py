@@ -74,11 +74,8 @@ WORDS = {
 # How a run ended, in place of the harness's words for a test. It isn't one: a client that refuses a forged certificate
 # has done its job, and one that takes it hasn't, though it gets its answer.
 CONNECTED, UNSAFE, REFUSED = "connected", "connected, not safe", "not connected"
-# The harness's page gives the ending as classes, a word each, and has colours for its own endings only.
-ENDINGS = """.pill.connected { background: var(--ok-tint); color: var(--ok); }
-.pill.not.connected { background: var(--stim-tint); color: var(--stim); }
-.pill.not.safe { background: var(--bad-tint); color: var(--bad); }
-"""
+# The colour of each is that of one of the harness's own outcomes: green, red and orange.
+COLOURS = {CONNECTED: "passed", UNSAFE: "failed", REFUSED: "inconclusive"}
 EARLY = {"yes": "early data", "taken": "early data, taken", "skipped": "early data, skipped",
          "too much": "early data, too much to skip"}  # fmt: skip
 
@@ -521,6 +518,8 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
             [(t, t + since_boot, run_id, seq) for seq, t in times.items()],
         )
     db.close()
-    drawn = sequence.render(for_the_lab(sequence.build(path, title, run_id, directory)), WORDS)
-    page.write_text(drawn.replace("</style>", f"{ENDINGS}</style>", 1))
+    model = for_the_lab(sequence.build(path, title, run_id, directory))
+    ending = model["test"]["outcome"]
+    model["test"]["outcome"] = COLOURS[ending]
+    page.write_text(sequence.render(model, {**WORDS, "outcome": ending}))
     return page

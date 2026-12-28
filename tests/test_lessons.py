@@ -1,13 +1,16 @@
 """Each lesson shows what its text says (QUA-3), so that a new Mbed TLS or a
 change of the lab can't make a lesson untrue without a test failing."""
 
+import json
+import re
+
 import pytest
 from choices import ages
 from compare import dangers, facts, why_not, worked
 from conftest import find, run
 from forecast import conflicts
 from messages import messages
-from report import CONNECTED, REFUSED, UNSAFE, for_the_lab, sequence
+from report import COLOURS, CONNECTED, REFUSED, UNSAFE, for_the_lab, sequence
 from scenario import PRESETS, checked
 
 VERSION = "TLS version"
@@ -273,7 +276,12 @@ def test_the_diagram_of_a_lesson_says_how_it_ended(title, choices):
     else:
         assert test["outcome"] == CONNECTED and not test["message"] and not dangers(timeline)
     page = (directory / "handshake.html").read_text()
-    assert f'"outcome":"{test["outcome"]}"' in page and ".pill.not.safe {" in page
+    drawn = json.loads(re.search(r'id="seq-data">(.*?)</script>', page, re.DOTALL)[1])
+    assert drawn["words"]["outcome"] == test["outcome"]
+    colour = {CONNECTED: "ok", UNSAFE: "bad", REFUSED: "stim"}[test["outcome"]]  # green, red and orange
+    assert drawn["test"]["outcome"] == COLOURS[test["outcome"]]
+    style = rf"\.pill\.{drawn['test']['outcome']}\b[^{{}}]*{{[^}}]*color: var\(--{colour}\)"
+    assert re.search(style, page)
 
 
 @pytest.mark.parametrize("title, about, choices", PRESETS, ids=[p[0] for p in PRESETS])
