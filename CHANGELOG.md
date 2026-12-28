@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+Easier to read, for programmers and for the curious: what the first people to try the
+lab asked for, and what following it up showed.
+
 - **An honest ending:** a diagram no longer says "passed" of a connection that someone
   else reads, or whose certificate nobody checked. It says "connected, not safe", and
   why. One that a side refused is "not connected", and says who refused what.
@@ -28,6 +33,8 @@ All notable changes are listed here. The format follows
 - **Corrected:** the explanation of the ServerHello said that everything after it is
   encrypted, but the ChangeCipherSpec isn't.
 - The first lesson says how to see the client's checks of the certificates.
+- Setups saved by 0.6.0 still load, and the events are the same. The diagrams of runs
+  made before keep their old look.
 
 ## [0.6.0] - 2026-12-25
 
