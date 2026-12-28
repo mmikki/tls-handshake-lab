@@ -136,6 +136,7 @@ def test_the_diagram_shows_the_records_on_request(tls):
     assert all(s["about"]["text"] and s["about"]["links"] for s in steps)
     labels = [(s["source"], s["label"], s["detail"]) for s in steps]
     assert labels[0][:2] == ("client", "sends a record: Handshake") and labels[0][2].endswith(" bytes, in the clear")
+    assert all((s["style"] == "stimulus") == s["detail"].endswith("in the clear") for s in steps)
     text = {s["detail"].partition(", ")[2]: " ".join(s["about"]["text"]) for s in steps}
     assert "anyone on the path can read it." in text["in the clear"]
     last = text[APPLICATION_KEYS if tls == "1.3" else ONLY_KEYS]

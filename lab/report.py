@@ -53,13 +53,15 @@ WORDS = {
     "events": "Checks of the certificates",
     "logs": "Keys and secrets",
     "packets": "Records, and internal steps such as the library's states",
-    "dut": "sent, or decided by one side",
+    "dut": "sent encrypted, or decided by one side",
+    "stimulus": "sent in the clear: anyone on the path can read it",
     "infra": "start and end",
     "duration": "took",
     "checks": "",
     "select": "Click a step to read what it does and why, with its fields and bytes.",
     "notes": [
         "Each arrow is one TLS message, whatever record carries it, and each box is something one side decided or checked. Time runs down.",
+        "A solid arrow is an encrypted message, and a dashed one is in the clear. That holds for the red ones too.",
         "The messages, and what went wrong, are always shown. The boxes to tick above the diagram add the rest.",
         "Times are from the clock that the programs share, and count from the first event.",
         "A red arrow with a cross is an alert that ended the handshake.",
@@ -232,6 +234,13 @@ def caption(e: dict) -> tuple[str, str, bool] | None:
     return None
 
 
+def in_the_clear(step: dict, event: dict) -> bool:
+    """Whether a step is a message or a record that anyone on the path can read."""
+    if step["kind"] == "arrow":
+        return not event.get("encrypted")
+    return event.get("event") == "tls.record" and bool(event["holds"]) and not event["keys"]
+
+
 def for_the_lab(model: dict) -> dict:
     """The harness's diagram, in the lab's words, and with the lab's groups."""
     got_it = any(s["record"]["attributes"].get("event") in ("lab.leaked", "lab.stolen") for s in model["steps"])
@@ -258,7 +267,11 @@ def for_the_lab(model: dict) -> dict:
             step["label"], step["detail"], good = told
             shown = not good or (event["program"], event["event"]) == (ATTACKER, "lab.psk")
             step["group"] = "" if shown else DETAIL.get(event["event"], "")
-            step["style"] = "dut" if good else "rejected"
+            step["style"] = "rejected" if not good else "stimulus" if in_the_clear(step, event) else "dut"
+        elif step["kind"] == "arrow" and in_the_clear(step, event):
+            step["reply"] = True  # which the harness draws dashed
+            if step["style"] == "dut":  # a fatal alert stays red
+                step["style"] = "stimulus"
         elif step["group"]:
             step["group"] = INTERNAL
     return model

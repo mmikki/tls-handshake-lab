@@ -9,7 +9,7 @@ import pytest
 from certificates import BROKEN, CLIENT
 from conftest import BOTH, each_version, run
 from messages import messages
-from report import for_the_lab, sequence, write_report
+from report import WORDS, for_the_lab, sequence, write_report
 
 
 def arrows(directory):
@@ -36,6 +36,28 @@ def test_every_message_sent_is_one_arrow_in_order(tls, choices):
     assert [p["id"] for p in model["participants"]] == ["client", "server"]
     page = (directory / "handshake.html").read_text()
     assert "ClientHello" in page and "<script src" not in page and "<link" not in page  # one file, on its own (VIS-4)
+
+
+@each_version
+@pytest.mark.parametrize("choices", [
+    {}, {"server_groups": "secp256r1"}, {"broken": "expired"}, {"sni": "other.example"}, {"resume": "yes", "early": "replayed"},
+    {"stolen": "between"}, {"psk": "same", "fresh": "none", "leak": "posing"},
+], ids=str)  # fmt: skip
+def test_what_is_in_the_clear_looks_different_from_what_is_encrypted(tls, choices):
+    """By the line, and not only by its colour. A fatal alert is red in either case."""
+    directory, _ = run(tls=tls, **choices)
+    drawn = [s for s in for_the_lab(arrows(directory)[0])["steps"] if s["kind"] == "arrow"]
+    encrypted = [bool(s["record"]["attributes"].get("encrypted")) for s in drawn]
+    assert [s["reply"] for s in drawn] == [not e for e in encrypted]  # dashed
+    for step, hidden in zip(drawn, encrypted, strict=True):
+        fatal = step["record"]["attributes"].get("alert_level") == "fatal"
+        assert step["style"] == ("rejected" if fatal else "dut" if hidden else "stimulus")
+    assert drawn[0]["label"] == "ClientHello" and drawn[0]["reply"]
+    if not choices:
+        dashed = {s["label"]: s["reply"] for s in drawn}
+        assert dashed["Certificate"] == (tls == "1.2") and not dashed["ApplicationData"]
+    page = (directory / "handshake.html").read_text()
+    assert WORDS["stimulus"] in page and 'class="dash"' in page  # the legend
 
 
 def test_an_alert_the_server_cannot_read_says_so():
