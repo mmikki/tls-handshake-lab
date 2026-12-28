@@ -81,12 +81,21 @@ def test_the_client_hello_shows_what_it_asks_for():
     assert details["bytes"].startswith("0100")
 
 
+def test_a_client_hello_is_told_in_plain_words_and_keeps_its_fields():
+    """For the curious in the diagram, and for a programmer a click away."""
+    directory, _ = run("shop.example", "hello/1", BOTH)
+    first = next(s for s in for_the_lab(arrows(directory)[0])["steps"] if s["kind"] == "arrow")
+    assert first["detail"] == "for shop.example \u00b7 hello/1 \u00b7 TLS 1.3 \u00b7 a key of x25519"
+    fields = first["record"]["attributes"]
+    assert (fields["sni"], fields["alpn"], fields["key_share"]) == ("shop.example", "hello/1", "x25519")
+
+
 def test_a_run_that_said_nothing_still_has_a_report(tmp_path):
     page = write_report(
         [{"program": "server", "event": "lab.text", "text": "no such image"}], "TLS::nothing", tmp_path, "1.3"
     )
     assert page.exists()
-    assert json.dumps("failed") in page.read_text()
+    assert json.dumps("not connected") in page.read_text()
 
 
 STORY = (
@@ -166,6 +175,8 @@ def test_every_step_of_the_story_is_explained(choices):
     model, drawn = arrows(directory)
     notes = [s for s in model["steps"] if s["kind"] == "note" and s["record"]["attributes"].get("event") in STORY]
     assert drawn and notes
+    plain = [s for s in for_the_lab(model)["steps"] if "message" in s["record"]["attributes"]]
+    assert plain and not [s["detail"] for s in plain if re.search(r"=|_by_|True|False|None|\\{|CN", s["detail"])]
     for step in drawn + notes:
         about = step["about"]
         assert about and about["text"], step["label"]

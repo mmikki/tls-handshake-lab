@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **An honest ending:** a diagram no longer says "passed" of a connection that someone
+  else reads, or whose certificate nobody checked. It says "connected, not safe", and
+  why. One that a side refused is "not connected", and says who refused what.
+- **Plain words below each message,** such as "for api.example" and "encrypted" instead
+  of `sni=api.example` and `encrypted=True`. The fields and their names are in the panel
+  that a click opens.
 - **Encrypted or not, at a glance:** in the diagram, a message that anyone on the path
   can read is a dashed amber arrow, and an encrypted one a solid blue one.
 - **The client's choices beside the server's:** each is next to its counterpart, such as

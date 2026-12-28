@@ -3,10 +3,11 @@ change of the lab can't make a lesson untrue without a test failing."""
 
 import pytest
 from choices import ages
-from compare import facts
+from compare import dangers, facts, why_not, worked
 from conftest import find, run
 from forecast import conflicts
 from messages import messages
+from report import CONNECTED, REFUSED, UNSAFE, for_the_lab, sequence
 from scenario import PRESETS, checked
 
 VERSION = "TLS version"
@@ -238,8 +239,41 @@ LESSONS = {
 }  # fmt: skip
 
 
+# The lessons where the client gets its answer and yet something is wrong, and a word of what the diagram says of it.
+NOT_SAFE = {
+    "A name nobody checked": "whose certificate it was",
+    "A client that checks nothing": "didn't check the certificate",
+    "Revoked, and nobody looked": "was revoked",
+    "The real certificate, in the wrong hands": "in between",
+    "A certificate made to order": "in between",
+    "The root's own key": "in between",
+    "The device's key, in other hands": "took them for the client",
+    "One order, done twice": "did the order again",
+    "The key leaks, and all is read": "can read it",
+    "The key leaks, and anyone can be device-1": "took them for the client",
+    "The key leaks, and someone is in between": "in between",
+}
+
+
 def test_every_lesson_is_checked():
-    assert sorted(LESSONS) == sorted(title for title, _, _ in PRESETS)
+    titles = [title for title, _, _ in PRESETS]
+    assert sorted(LESSONS) == sorted(titles) and set(NOT_SAFE) <= set(titles)
+
+
+@pytest.mark.parametrize("title, choices", [(p[0], p[2]) for p in PRESETS], ids=[p[0] for p in PRESETS])
+def test_the_diagram_of_a_lesson_says_how_it_ended(title, choices):
+    """A connection that someone else reads isn't called a success, nor a refusal that TLS is for a failure."""
+    directory, timeline = run(**choices)
+    test = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["test"]
+    if not worked(timeline):
+        assert test["outcome"] == REFUSED and test["message"] == why_not(timeline)
+        assert test["message"].startswith(("The client ", "The server ")) and test["message"].endswith(".")
+    elif title in NOT_SAFE:
+        assert test["outcome"] == UNSAFE and NOT_SAFE[title] in test["message"]
+    else:
+        assert test["outcome"] == CONNECTED and not test["message"] and not dangers(timeline)
+    page = (directory / "handshake.html").read_text()
+    assert f'"outcome":"{test["outcome"]}"' in page and ".pill.not.safe {" in page
 
 
 @pytest.mark.parametrize("title, about, choices", PRESETS, ids=[p[0] for p in PRESETS])
