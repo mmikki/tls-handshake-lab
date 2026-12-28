@@ -9,7 +9,7 @@ import urllib.parse
 
 import pytest
 import web
-from scenario import CLIENT, DEFAULTS, LESSONS, PRESETS, SERVER
+from scenario import AUTHORITIES, CERTIFICATES, CLIENT, DEFAULTS, DEVICE, LESSONS, PRESETS, SERVER
 from words import ASKED, WORDS
 
 WARNINGS = (
@@ -104,6 +104,30 @@ def test_the_two_sides_have_their_choices_in_the_same_order(lab):
     assert list(zip(client, server, strict=True)) == list(web.FACING)
     assert ("alpn", "server_alpn") in web.FACING and ("tls", "server_tls") in web.FACING
     assert f"grid-row: span {len(web.FACING) + 1};" in web.STYLE  # the headings, and a row for each pair
+
+
+def test_the_root_s_choices_are_beside_the_intermediates(lab):
+    pairs = [name for pair in web.ROOT_FACING for name in pair]
+    assert sorted([*web.ALL_CAS, *pairs]) == sorted(AUTHORITIES)  # each once
+    assert all(own == root.replace("root", "intermediate") for root, own in web.ROOT_FACING)
+    _, text = ask(lab, "GET", "/")
+    paired = re.search(r'<div class="paired">(.*?)</fieldset>', text, re.DOTALL)[1]
+    # One side after the other, so that a narrow page keeps each together: the style puts them in two columns.
+    assert re.findall(r'<label for="(\w+)">', paired) == [pair[side] for side in (0, 1) for pair in web.ROOT_FACING]
+    assert f"grid-template: repeat({len(web.ROOT_FACING)}, auto) / 1fr 1fr" in web.STYLE
+
+
+def test_a_certificate_s_two_dates_are_on_one_row(lab):
+    _, text = ask(lab, "GET", "/")
+    panels = [
+        re.findall(r'<label for="(\w+)">', panel)
+        for panel in re.findall(r'<div class="sides two">(.*?)</fieldset>', text, re.DOTALL)
+    ]
+    assert panels == [list(CERTIFICATES), list(DEVICE)]
+    for names, first in zip(panels, ("valid_from", "client_from"), strict=True):
+        place = names.index(first)
+        assert place % 2 == 0 and names[place + 1] == first.replace("from", "until")
+    assert ".two { grid-template-columns: 1fr 1fr; }" in web.STYLE
 
 
 def test_the_words_of_a_choice_are_explained_beside_it(lab):
