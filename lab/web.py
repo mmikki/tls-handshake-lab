@@ -24,13 +24,13 @@ import subprocess
 import sys
 import threading
 import urllib.parse
+from collections.abc import Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from compare import differences
 from forecast import conflicts
 from run import RUNS, run
 from scenario import (
-    AUTHORITIES,
     BOTH,
     CERTIFICATES,
     CHOICES,
@@ -59,6 +59,13 @@ FACING = (
     ("trusts", "server_trusts"),
     ("checks", ""),
     ("lists", ""),
+)
+# The CAs' choices: those about all of them, and then the root's, each beside the intermediates' own.
+ALL_CAS = ("intermediates", "ca_key", "ca_usage")
+ROOT_FACING = (
+    ("root_subject", "intermediate_subject"),
+    ("root_from", "intermediate_from"),
+    ("root_until", "intermediate_until"),
 )
 
 RUN = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
@@ -123,7 +130,9 @@ a { color: var(--accent); }
 # Side by side, the two share the rows of one grid: the headings, and then a row for each pair. On a narrow page the
 # server's follow the client's. They aren't fieldsets, as Chrome lines up no rows of those.
 STYLE += f"""@media (min-width: 660px) {{ .facing {{ grid-template-columns: 1fr 1fr; row-gap: 0; }}
-  .side {{ display: grid; grid-template-rows: subgrid; grid-row: span {len(FACING) + 1}; }} }}
+  .side {{ display: grid; grid-template-rows: subgrid; grid-row: span {len(FACING) + 1}; }}
+  .paired {{ display: grid; grid-auto-flow: column; grid-template: repeat({len(ROOT_FACING)}, auto) / 1fr 1fr; gap: 0 16px; }}
+  .two {{ grid-template-columns: 1fr 1fr; }} }}
 """
 
 
@@ -281,6 +290,9 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
     def fields(choices: dict[str, Choice]) -> str:
         return "".join(field(name, choice, setup[name]) for name, choice in choices.items())
 
+    def some(names: Iterable[str]) -> str:
+        return "".join(field(name, CHOICES[name], setup[name]) for name in names)
+
     def facing(column: int) -> str:
         """One side's choices, with an empty place wherever only the other side has one."""
         names = [pair[column] for pair in FACING]
@@ -295,9 +307,10 @@ New to TLS? See <a href="/words">what the words mean</a>.</p></header>{beside}
 <form method="post" action="/run">{kept}<h2 id="setup">The setup</h2>{lesson}
 <div class="sides facing"><div class="side" role="group" aria-labelledby="client"><h3 id="client">Client</h3>{facing(0)}</div>
 <div class="side" role="group" aria-labelledby="server"><h3 id="server">Server</h3>{facing(1)}</div></div>
-<fieldset class="both"><legend>The server's certificate</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
-<fieldset class="both"><legend>The CAs above it</legend><div class="sides">{fields(AUTHORITIES)}</div></fieldset>
-<fieldset class="both"><legend>The client's certificate, if it has one</legend><div class="sides">{fields(DEVICE)}</div></fieldset>
+<fieldset class="both"><legend>The server's certificate</legend><div class="sides two">{fields(CERTIFICATES)}</div></fieldset>
+<fieldset class="both"><legend>The CAs above it</legend><div class="sides">{some(ALL_CAS)}</div>
+<div class="paired">{some(root for root, _ in ROOT_FACING)}{some(own for _, own in ROOT_FACING)}</div></fieldset>
+<fieldset class="both"><legend>The client's certificate, if it has one</legend><div class="sides two">{fields(DEVICE)}</div></fieldset>
 <fieldset class="both"><legend>Both</legend>{fields(BOTH)}</fieldset>
 {problems}<button>Run the handshake</button> {both}
 <small>It takes a few seconds: a container starts for each side, they talk, and are removed.</small></form>
