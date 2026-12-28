@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **Encrypted or not, at a glance:** in the diagram, a message that anyone on the path
+  can read is a dashed amber arrow, and an encrypted one a solid blue one.
+- **The client's choices beside the server's:** each is next to its counterpart, such as
+  the ciphers that one offers and the other takes.
+- **What is ALPN?** The setup page explains the words of a choice in place, so nobody
+  has to leave a setup that is half filled in.
 - **A lesson stays with its run:** the run's page says which lesson it was, what to
   look for, and which one comes next.
 - **What the words mean:** a page that explains CA, root, intermediate and the other

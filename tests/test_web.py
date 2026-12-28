@@ -9,8 +9,8 @@ import urllib.parse
 
 import pytest
 import web
-from scenario import DEFAULTS, LESSONS, PRESETS
-from words import WORDS
+from scenario import CLIENT, DEFAULTS, LESSONS, PRESETS, SERVER
+from words import ASKED, WORDS
 
 WARNINGS = (
     "host",
@@ -92,6 +92,40 @@ def test_the_page_offers_each_choice_with_its_explanation(lab):
     assert "script" not in text
 
 
+def test_the_two_sides_have_their_choices_in_the_same_order(lab):
+    """Each beside its counterpart, with an empty place where the other side has none."""
+    for column, choices in enumerate((CLIENT, SERVER)):
+        assert sorted(filter(None, (pair[column] for pair in web.FACING))) == sorted(choices)
+    _, text = ask(lab, "GET", "/")
+    client, server = (
+        re.findall(r'<div>(?:<label for="(\w+)">)?', side)
+        for side in re.findall(r'<div class="side".*?</h3>(.*?)(?=<div class="side"|<fieldset)', text, re.DOTALL)
+    )
+    assert list(zip(client, server, strict=True)) == list(web.FACING)
+    assert ("alpn", "server_alpn") in web.FACING and ("tls", "server_tls") in web.FACING
+    assert f"grid-row: span {len(web.FACING) + 1};" in web.STYLE  # the headings, and a row for each pair
+
+
+def test_the_words_of_a_choice_are_explained_beside_it(lab):
+    _, text = ask(lab, "GET", "/")
+    _, words = ask(lab, "GET", "/words")
+    beside = {
+        name: html.unescape(rest)
+        for name, rest in re.findall(r'<small id="(\w+)-about">(.*?)(?=<label|</fieldset>)', text, re.DOTALL)
+    }
+    assert set(beside) == set(web.CHOICES)
+    for word, (question, names) in ASKED.items():
+        assert f'<dt id="{web.word_id(word)}">' in words
+        for name in names:
+            told = f"<summary>{question}</summary><p>{WORDS[word]} "
+            assert told in beside[name] and f'href="/words#{web.word_id(word)}" target="_blank"' in beside[name]
+    assert text.count("<details>") == sum(len(names) for _, names in ASKED.values())
+    # A choice whose title has one of the short words explains it.
+    for name, choice in web.CHOICES.items():
+        for short in ("SNI", "ALPN"):
+            assert short not in choice.title or f"What is {short}?" in beside[name]
+
+
 def test_the_lessons_are_in_their_groups(lab):
     _, text = ask(lab, "GET", "/")
     nav = re.search(r'<nav class="lessons".*?</nav>', text, re.DOTALL)[0]
@@ -144,7 +178,7 @@ def test_the_words_that_the_lessons_use_are_explained(lab):
     answer, text = ask(lab, "GET", "/words")
     assert answer.status == 200 and "script" not in text
     told = html.unescape(text)
-    assert all(f"<dt>{word}</dt><dd>{means}</dd>" in told for word, means in WORDS.items())
+    assert all(f'<dt id="{web.word_id(word)}">{word}</dt><dd>{means}</dd>' in told for word, means in WORDS.items())
     assert 'href="/words"' in ask(lab, "GET", "/")[1]
     assert 'href="/words"' in web.report_page("20260101-000000-00000000", DEFAULTS)
     lessons = " ".join(part for group in LESSONS for part in (*group[:2], *(p for one in group[2] for p in one[:2])))

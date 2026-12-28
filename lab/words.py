@@ -41,3 +41,30 @@ WORDS = {
     "RSA": "An older kind of key pair, with much larger keys than the newer ECDSA.",
     "Mbed TLS": "The library that does TLS for the lab's client and server. Browsers and other servers use other ones.",
 }
+
+# The words that the page explains beside a choice too, while the learner fills
+# in the setup: how it asks, and by which choices.
+ASKED = {
+    "Round trip": ("What is a round trip?", ("tls", "early")),
+    "Private and public key": (
+        "What are private and public keys?",
+        ("key", "ca_key", "client_key", "stolen", "stolen_client"),
+    ),
+    "Certificate": ("What is a certificate?", ("client_cert", "checks", "names")),
+    "CA (certificate authority)": ("What is a CA?", ("trusts", "server_trusts", "stolen_ca")),
+    "Root": ("What is a root?", ("trusts", "root_subject")),
+    "Intermediate": ("What is an intermediate?", ("intermediates",)),
+    "Chain": ("What is a chain?", ("intermediates",)),
+    "Revoked": ("What does revoked mean?", ("lists", "broken")),
+    "Key exchange": ("What is a key exchange?", ("groups", "server_groups", "fresh")),
+    "Group": ("What is a group?", ("groups", "server_groups")),
+    "Cipher, or cipher suite": ("What is a cipher?", ("ciphers", "server_ciphers")),
+    "Forward secrecy": ("What is forward secrecy?", ("fresh",)),
+    "SNI (Server Name Indication)": ("What is SNI?", ("sni", "hosts")),
+    "ALPN (Application-Layer Protocol Negotiation)": ("What is ALPN?", ("alpn", "server_alpn", "no_alpn")),
+    "Mutual TLS": ("What is mutual TLS?", ("client_auth",)),
+    "Ticket": ("What is a ticket?", ("resume", "early")),
+    "Pre-shared key (PSK)": ("What is a pre-shared key?", ("psk",)),
+    "Early data (0-RTT)": ("What is early data?", ("early",)),
+    "RSA": ("What is RSA?", ("key", "ca_key", "client_key")),
+}

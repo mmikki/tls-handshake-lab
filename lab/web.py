@@ -34,20 +34,32 @@ from scenario import (
     BOTH,
     CERTIFICATES,
     CHOICES,
-    CLIENT,
     DEFAULTS,
     DEVICE,
     LESSONS,
     MOST_BYTES,
     PRESETS,
-    SERVER,
     Choice,
     checked,
     dump,
     load,
 )  # fmt: skip
 from wireshark import CAPTURE
-from words import WORDS
+from words import ASKED, WORDS
+
+# The client's choices and the server's, each beside its counterpart. One without a counterpart has "" there.
+FACING = (
+    ("tls", "server_tls"),
+    ("sni", "hosts"),
+    ("alpn", "server_alpn"),
+    ("", "no_alpn"),
+    ("ciphers", "server_ciphers"),
+    ("groups", "server_groups"),
+    ("client_cert", "client_auth"),
+    ("trusts", "server_trusts"),
+    ("checks", ""),
+    ("lists", ""),
+)
 
 RUN = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}")
 
@@ -72,12 +84,15 @@ header p { margin: 4px 0 24px; color: var(--muted); }
 .lesson { margin-bottom: 16px; padding: 12px 16px 14px; background: var(--tint); border-left: 4px solid var(--accent); }
 .lesson h3, .lesson p { margin: 0; } .lesson button { margin-top: 12px; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-fieldset { min-width: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
+fieldset, .side { min-width: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
 legend { float: left; width: 100%; font-weight: 600; font-size: 17px; margin-bottom: 8px; } legend + * { clear: both; }
+.side h3 { font-size: 17px; margin: 0; }
 label { display: block; font-weight: 600; margin-top: 12px; }
 select, input[type=text], input[type=date] { width: 100%; margin: 4px 0; padding: 8px; font: inherit; color: inherit; background: var(--bg);
   border: 1px solid var(--line); border-radius: 4px; }
 small { display: block; color: var(--muted); font-size: 13px; }
+.asked { display: flex; flex-wrap: wrap; gap: 0 16px; } .asked details[open] { flex-basis: 100%; }
+.asked summary { color: var(--accent); cursor: pointer; } .asked p { margin: 2px 0 6px; padding: 6px 10px; color: var(--ink); background: var(--tint); border-radius: 4px; }
 .both { margin-top: 16px; }
 button { margin-top: 20px; padding: 10px 22px; font: inherit; font-weight: 600; color: var(--on-accent);
   background: var(--accent); border: 0; border-radius: 6px; cursor: pointer; }
@@ -104,6 +119,11 @@ a { color: var(--accent); }
 .report .lesson p { display: inline; } .report .lesson nav { display: inline-flex; padding: 0; margin-left: 20px; background: none; border: 0; }
 .words dt { font-weight: 600; margin-top: 14px; } .words dd { margin: 0; max-width: 70ch; }
 .report iframe { flex: 1; width: 100%; border: 0; }
+"""
+# Side by side, the two share the rows of one grid: the headings, and then a row for each pair. On a narrow page the
+# server's follow the client's. They aren't fieldsets, as Chrome lines up no rows of those.
+STYLE += f"""@media (min-width: 660px) {{ .facing {{ grid-template-columns: 1fr 1fr; row-gap: 0; }}
+  .side {{ display: grid; grid-template-rows: subgrid; grid-row: span {len(FACING) + 1}; }} }}
 """
 
 
@@ -147,6 +167,22 @@ def page(title: str, body: str, kind: str = "") -> str:
     )
 
 
+def word_id(word: str) -> str:
+    """Where the word is on the page that explains them."""
+    return "word-" + re.sub(r"[^a-z0-9]+", "-", word.lower()).strip("-")
+
+
+def asked(name: str) -> str:
+    """What the words of a choice mean, to open in place: whoever is filling in the form needn't leave it."""
+    found = "".join(
+        f"<details><summary>{html.escape(question)}</summary><p>{html.escape(WORDS[word])} "
+        f'<a href="/words#{word_id(word)}" target="_blank" rel="noopener">More words</a></p></details>'
+        for word, (question, names) in ASKED.items()
+        if name in names
+    )
+    return f'<small class="asked">{found}</small>' if found else ""
+
+
 OWN = "-own"  # the page's field for a value of the learner's own, beside the choice's
 
 
@@ -157,7 +193,7 @@ def field(name: str, choice: Choice, chosen: str) -> str:
     )
     alone = list(choice.options) == [""]  # there is nothing to choose from, only to write or leave empty
     counts = " What you write counts, whatever is selected." if choice.own and not alone else ""
-    own, about = "", f'<small id="{name}-about">{html.escape(choice.about)}{counts}</small>'
+    own, about = "", f'<small id="{name}-about">{html.escape(choice.about)}{counts}</small>{asked(name)}'
     if choice.own:
         value = "" if chosen in choice.options else chosen
         label = "" if alone else f' aria-label="{html.escape(choice.title)}: your own"'
@@ -200,7 +236,10 @@ def lesson_run(setup: dict[str, str]) -> str:
 
 
 def words_page() -> str:
-    told = "".join(f"<dt>{html.escape(word)}</dt><dd>{html.escape(means)}</dd>" for word, means in WORDS.items())
+    told = "".join(
+        f'<dt id="{word_id(word)}">{html.escape(word)}</dt><dd>{html.escape(means)}</dd>'
+        for word, means in WORDS.items()
+    )
     return page(
         "What the words mean",
         f"""<main class="words"><header><h1>What the words mean</h1><p>Those that the lessons use, in an order to read them in.</p></header>
@@ -242,6 +281,11 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
     def fields(choices: dict[str, Choice]) -> str:
         return "".join(field(name, choice, setup[name]) for name, choice in choices.items())
 
+    def facing(column: int) -> str:
+        """One side's choices, with an empty place wherever only the other side has one."""
+        names = [pair[column] for pair in FACING]
+        return "".join(field(name, CHOICES[name], setup[name]) if name else "<div></div>" for name in names)
+
     return page(
         "TLS handshake lab",
         f"""<main><header><h1>TLS handshake lab</h1>
@@ -249,8 +293,8 @@ def setup_page(setup: dict[str, str], against: str = "", in_both: bool = False) 
 New to TLS? See <a href="/words">what the words mean</a>.</p></header>{beside}
 <h2>Start from a lesson</h2><nav class="lessons" aria-label="Lessons">{presets}</nav>
 <form method="post" action="/run">{kept}<h2 id="setup">The setup</h2>{lesson}
-<div class="sides"><fieldset><legend>Client</legend>{fields(CLIENT)}</fieldset>
-<fieldset><legend>Server</legend>{fields(SERVER)}</fieldset></div>
+<div class="sides facing"><div class="side" role="group" aria-labelledby="client"><h3 id="client">Client</h3>{facing(0)}</div>
+<div class="side" role="group" aria-labelledby="server"><h3 id="server">Server</h3>{facing(1)}</div></div>
 <fieldset class="both"><legend>The server's certificate</legend><div class="sides">{fields(CERTIFICATES)}</div></fieldset>
 <fieldset class="both"><legend>The CAs above it</legend><div class="sides">{fields(AUTHORITIES)}</div></fieldset>
 <fieldset class="both"><legend>The client's certificate, if it has one</legend><div class="sides">{fields(DEVICE)}</div></fieldset>
