@@ -85,6 +85,17 @@ decrypted it.
 It records keys and secrets on purpose, so that the key schedule can be shown.
 Every key in the lab is made for one run and never used again.
 
+## Related projects
+
+The lab stands on its own. It came with a small set of projects for IoT devices,
+which don't use it. To see those work together, start with
+[lean-iot-cloud-demo](https://github.com/mmikki/lean-iot-cloud-demo).
+
+| Project | What it is |
+|---|---|
+| [lean-c-iot-client](https://github.com/mmikki/lean-c-iot-client) | A small MQTT client in C for IoT devices. It uses Mbed TLS too |
+| [tiny-test-harness](https://github.com/mmikki/tiny-test-harness) | Tests embedded applications from the outside. It draws the lab's sequence diagrams |
+
 ## More
 
 - [What Mbed TLS shows of a handshake](docs/what-mbedtls-shows.md), what needed
@@ -94,6 +105,7 @@ Every key in the lab is made for one run and never used again.
 - [The changes](CHANGELOG.md) in each version
 - [Maintaining the lab](docs/maintaining.md): its checks and releases, and
   [moving to another Mbed TLS](docs/moving-mbedtls.md)
+- [Contributing](CONTRIBUTING.md), and [reporting a vulnerability](SECURITY.md) in private
 
 ## Licence
 
