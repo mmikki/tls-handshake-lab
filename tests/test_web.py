@@ -202,7 +202,7 @@ def test_a_warning_for_both_versions_stays_by_the_button_for_both(lab):
     assert warned(text)[0] and end.index("Run this lesson") < end.index('id="warned"') < end.index('name="both"')
 
 
-@pytest.mark.parametrize("sni, ending", [("shop.example", "passed"), ("other.example", "failed")])
+@pytest.mark.parametrize("sni, ending", [("shop.example", "connected"), ("other.example", "not connected")])
 def test_a_setup_runs_and_shows_its_diagram(lab, sni, ending):
     answer, _ = start(lab, {"sni": sni, "tls": "1.2"})
     assert answer.status == 303

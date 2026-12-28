@@ -232,7 +232,12 @@ def test_a_program_that_hangs_is_stopped(monkeypatch, stuck):
     assert late["seconds"] == 3 and began + 3 - runner.EARLY < late["t"] < time.monotonic()
     assert f"{program}: stopped after 3 seconds" in facts(timeline)["The outcome"]
     page = (directory / "handshake.html").read_text()
-    assert '"outcome":"failed"' in page and "stopped: out of time" in page and "the lab stopped it" in page
+    assert (
+        '"outcome":"not connected"' in page
+        and f"{program}: stopped after 3 seconds" in page
+        and "stopped: out of time" in page
+        and "the lab stopped it" in page
+    )
     left = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True)
     assert directory.name not in left.stdout
 

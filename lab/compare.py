@@ -35,6 +35,65 @@ def failures(timeline: list[dict]) -> list[str]:
     return [f"{e['program']}: {why[e['event']](e)}" for e in timeline if e["event"] in why]
 
 
+# What was wrong with a certificate, as causes.py says it, in words for the top of a diagram.
+WRONG = {
+    "another name": "it names another host",
+    "another use": "it is meant for something else",
+    "bad signature": "its signature is wrong",
+    "no issuer found": "nothing links it to a CA that is trusted",
+    "out of date": "the CA above it is out of date",
+    "not allowed to sign": "the CA above it may not sign others",
+    "chain too long": "the CA above it allows no chain as long as this",
+    "expired": "it has expired",
+    "not valid yet": "it isn't valid yet",
+    "revoked": "it was revoked",
+    "too weak": "its key or signature is too weak",
+    "list out of date": "whether it was revoked can't be told, as the list is out of date",
+    "list not trusted": "whether it was revoked can't be told, as the list isn't to be trusted",
+}
+
+
+def why_not(timeline: list[dict]) -> str:
+    """In a sentence, who ended a run that failed, and why. Without an alert whose cause is known, what the programs said."""
+    seen = halves(timeline)[1] if between(timeline) else before_the_attack(timeline)
+    ended = [
+        (t, program, why)
+        for (program, t), why in causes(seen).items()
+        if any(m["t"] == t and m["fields"].get("alert_level") == "fatal" for m in messages(seen, program))
+    ]
+    if not ended:
+        return "; ".join(failures(timeline))
+    _, program, why = min(ended)
+    subject, _, wrong = why.partition(": ")
+    return (
+        f"The {program} refused the certificate of {subject}: {WRONG.get(wrong, wrong)}."
+        if wrong
+        else f"The {program} ended it: {why}."
+    )
+
+
+LEFT_OUT = {
+    "everything": "The client didn't check the certificate, so anyone could be at the other end.",
+    "name": "The client didn't check whose certificate it was, so anyone with a certificate could be at the other end.",
+    "revocation": "The certificate was revoked, and the client didn't know.",
+}
+
+
+def dangers(timeline: list[dict]) -> list[str]:
+    """What someone could do, or did, although the client got its answer: a sentence each, or none if nothing was wrong."""
+    found = [LEFT_OUT[e["skipped"]] for e in timeline if (e["program"], e["event"]) == ("client", "cert.unchecked")]
+    theirs = any((e["program"], e["event"]) == (ATTACKER, "app.answer") for e in timeline)
+    if theirs and between(timeline):
+        found.append("Someone in between read what the two said, and changed it.")
+    elif theirs:
+        found.append("Someone else has the client's key too, and the server took them for the client.")
+    if any(e["event"] == "wire.opened" for e in timeline):
+        found.append("Someone who recorded it got the key later, and can read it.")
+    if any(e["event"] == "app.order" and e["orders"] != "1" for e in timeline):
+        found.append("Someone sent a copy of the request, and the server did the order again.")
+    return list(dict.fromkeys(found))
+
+
 def orders(timeline: list[dict]) -> str:
     """How often the server did what the client asked for once."""
     done = [e["program"] for e in timeline if e["event"] == "app.order"]

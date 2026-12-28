@@ -122,7 +122,7 @@ def test_the_diagram_tells_the_cause_where_it_is_known():
     directory, _ = run(tls="1.2", broken="expired")
     drawn = for_the_lab(sequence.build(directory / "run.db", "TLS", None, directory))["steps"]
     sent, received = [s for s in drawn if s["label"].endswith("Alert certificate_expired")]
-    assert sent["kind"] == "arrow" and sent["detail"].startswith("cause=api.example: expired")
+    assert sent["kind"] == "arrow" and sent["detail"].startswith("why: api.example: expired")
     assert "What caused it here: api.example: expired." in " ".join(sent["about"]["text"])
     assert received["source"] == "server" and "cause" not in received["record"]["attributes"]
     assert "only the client knows" in " ".join(received["about"]["text"])

@@ -17,7 +17,7 @@ from pathlib import Path
 import explain
 from causes import causes, unread
 from choices import ages, choices
-from compare import failures, worked
+from compare import dangers, why_not, worked
 from keys import keys
 from messages import ATTACK, ATTACKER, PEERS, POSING, SIDES, between, changed, halves, messages, posing
 from records import records
@@ -65,9 +65,65 @@ WORDS = {
         "The messages, and what went wrong, are always shown. The boxes to tick above the diagram add the rest.",
         "Times are from the clock that the programs share, and count from the first event.",
         "A red arrow with a cross is an alert that ended the handshake.",
+        "Not connected can be the right ending: to refuse is often TLS's job. Connected, not safe is the one to worry about.",
         "This page shows secrets on purpose: its keys were made for this run, and are never used again.",
     ],
 }
+
+
+# How a run ended, in place of the harness's words for a test. It isn't one: a client that refuses a forged certificate
+# has done its job, and one that takes it hasn't, though it gets its answer.
+CONNECTED, UNSAFE, REFUSED = "connected", "connected, not safe", "not connected"
+# The harness's page gives the ending as classes, a word each, and has colours for its own endings only.
+ENDINGS = """.pill.connected { background: var(--ok-tint); color: var(--ok); }
+.pill.not.connected { background: var(--stim-tint); color: var(--stim); }
+.pill.not.safe { background: var(--bad-tint); color: var(--bad); }
+"""
+EARLY = {"yes": "early data", "taken": "early data, taken", "skipped": "early data, skipped",
+         "too much": "early data, too much to skip"}  # fmt: skip
+
+
+def plain(e: dict) -> str:
+    """What the diagram says below a message's name, for someone who doesn't know the fields. They have their own names,
+    and all their values, in the panel that a click opens."""
+    name, said = e["message"], []
+
+    def say(field: str, text: str) -> None:
+        if field in e:
+            said.append(text.format(str(e[field])))
+
+    if "cause" in e:
+        said.append(f"why: {e['cause']}")
+    said += [f"the {side} can't read it" for side in PEERS if e.get(f"read_by_{side}") is False]
+    say("sni", "for {}")
+    if "subjects" in e:
+        said.append(", ".join(common_name(s) for s in e["subjects"].split(", ")) or "no certificate")
+    if e.get("authorities"):
+        said.append(f"from {e['authorities']}")
+    say("ticket", "for the next connection" if name == "NewSessionTicket" else "shows a ticket")
+    say("session", "shows a session's ID")
+    if "resumed" in e:
+        said.append("goes on from the last connection" if e["resumed"] else "starts anew")
+    say("psk", "takes the key {}" if name == "ServerHello" else "has the key {}")
+    say(
+        "early_data",
+        {"ClientHello": "early data follows", "EncryptedExtensions": "takes the early data"}.get(
+            name, "good for early data"
+        ),
+    )
+    if "early" in e:
+        said.append(EARLY[e["early"]])
+    for field in ("alpn", "versions"):
+        if field in e:
+            said.append(e[field].replace(", ", " or "))
+    say("version", "{}")
+    say("key_share", "asks for a key of {}" if name == "HelloRetryRequest" else "a key of {}")
+    say("cipher_suite", "{}")
+    say("signature_algorithm", "signed with {}")
+    say("undecoded", "not decoded: {}")
+    if e.get("encrypted"):
+        said.append("encrypted")
+    return " \u00b7 ".join(said)
 
 
 def message_event(message: dict, cause: str | None = None) -> dict:
@@ -258,9 +314,13 @@ def for_the_lab(model: dict) -> dict:
         on_the_path = f"in between, with {theirs}'s key"
     for participant in model["participants"]:
         participant["role"] = on_the_path if participant["id"] == ATTACKER else f"TLS {participant['id']}"
+    test = model["test"]
+    test["outcome"] = REFUSED if test["outcome"] != "passed" else UNSAFE if test["message"] else CONNECTED
     model["steps"] = [s for s in model["steps"] if s["record"]["type"] != "dut.started"]
     for step in model["steps"]:
         event = {"program": step["source"], **step["record"]["attributes"]}
+        if "message" in event:
+            step["detail"] = plain(event)
         if step["kind"] == "marker":
             step["label"] = step["label"].replace("test function", "run")
         elif step["kind"] == "note" and (told := caption(event)):
@@ -430,7 +490,7 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
     """Writes the journal and the diagram, and returns the diagram's path."""
     steps = story(timeline, tls)
     path, page = directory / "run.db", directory / "handshake.html"
-    failed = failures(timeline)
+    connected = worked(timeline)
     order = ("client", ATTACKER, "server") if between(timeline) or changed(timeline) else tuple(PEERS)
     programs = [p for p in order if any(e["program"] == p for e in timeline)] or list(PEERS)[:2]
     journal = Journal(path)
@@ -447,7 +507,10 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
                 journal.append("message", "log.event", channel=program, direction="inbound", attributes=event).seq
             ] = t
         times[journal.append("lifecycle", "test.call_finished").seq] = steps[-1][0] if steps else first
-        journal.finish_test("passed" if worked(timeline) else "failed", "; ".join(failed) or None)
+        journal.finish_test(
+            "passed" if connected else "failed",
+            (" ".join(dangers(timeline)) if connected else why_not(timeline)) or None,
+        )
         run_id = journal.run_id
     finally:
         journal.close()
@@ -458,5 +521,6 @@ def write_report(timeline: list[dict], title: str, directory: Path, tls: str | N
             [(t, t + since_boot, run_id, seq) for seq, t in times.items()],
         )
     db.close()
-    page.write_text(sequence.render(for_the_lab(sequence.build(path, title, run_id, directory)), WORDS))
+    drawn = sequence.render(for_the_lab(sequence.build(path, title, run_id, directory)), WORDS)
+    page.write_text(drawn.replace("</style>", f"{ENDINGS}</style>", 1))
     return page

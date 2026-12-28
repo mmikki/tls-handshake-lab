@@ -28,7 +28,7 @@ answer on the page.
 |---|---|---|
 | **A handshake that works** | From where on can't someone listening read it? | From just after the ServerHello, as both sides then have the same secret. |
 | **A forgotten intermediate** | Whose mistake is it, and what would you fix? | The server's: it didn't send the certificate that links its own to the root. |
-| **A client that checks nothing** | It worked and it's encrypted. Is it safe? | No: anyone could be at the other end, with a certificate of their own. |
+| **A client that checks nothing** | It's encrypted, so why isn't it safe? | Encryption doesn't say who is at the other end. The client didn't check, so it could be anyone, with a certificate of their own. |
 | **Stolen too late to read** | Why doesn't the stolen key open the recording? | The server only signs with it. The encryption keys came from the key exchange, and are gone. |
 
 With time left: "Change one thing in the setup. What do you think will happen?"
