@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+- **See the lessons without installing anything:** each is recorded, with its explained
+  diagram, at <https://mmikki.github.io/tls-handshake-lab/>. `scripts/record.sh` makes the
+  same site on your own computer.
+
 ## [0.7.0] - 2026-12-28
 
 Easier to read, for programmers and for the curious: what the first people to try the

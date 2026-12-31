@@ -34,6 +34,21 @@ below, and [the changelog](../CHANGELOG.md) lists each such change under
 
 What the page looks like and says isn't promised.
 
+## The recorded lessons
+
+`scripts/record.sh` runs every lesson once and writes
+[the public site](https://mmikki.github.io/tls-handshake-lab/) in `build/site`: plain
+files, which open from the disk too. It takes a minute or two once the image is built. The
+workflow `site` does the same on GitHub and publishes the result:
+
+```sh
+gh workflow run site.yml --ref main
+```
+
+It publishes from `main` only. In the repository's settings, under Pages, the source must be
+"GitHub Actions". The site has no server of the lab's, so there is nothing to keep running
+or up to date between releases.
+
 ## Making a release
 
 1. In a pull request, move the changelog's "Unreleased" entries under the new
@@ -49,5 +64,6 @@ What the page looks like and says isn't promised.
    git tag -a vX.Y.Z -m "tls-handshake-lab X.Y.Z" && git push origin vX.Y.Z
    gh release create vX.Y.Z --title "X.Y.Z" --notes "<the changelog entry>"
    ```
+4. Publish the lessons as this release shows them: `gh workflow run site.yml --ref main`.
 
 Moving to another release of Mbed TLS has [a guide of its own](moving-mbedtls.md).

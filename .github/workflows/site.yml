@@ -1,0 +1,52 @@
+# The recorded lessons (VIS-9): records each one, and publishes them at
+# https://mmikki.github.io/tls-handshake-lab/. Started by hand, on main, after
+# a release (docs/maintaining.md). A pull request that changes how they are
+# made records them too, but publishes nothing.
+#
+# Two jobs, so that the one that runs the lab can't publish, and the one that
+# publishes runs nothing of the lab's.
+name: site
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/site.yml
+      - scripts/record.sh
+      - lab/recorded.py
+
+permissions: {}
+
+concurrency:
+  group: site-${{ github.ref }}
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/record.sh
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/site
+          retention-days: 7
+
+  publish:
+    needs: record
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write # shows GitHub Pages which workflow the site comes from
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
