@@ -168,10 +168,10 @@ def warning(problems: dict[str, str]) -> str:
     )
 
 
-def page(title: str, body: str, kind: str = "") -> str:
+def page(title: str, body: str, kind: str = "", style: str = "/style.css") -> str:
     return (
         f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{html.escape(title)}</title>'
-        '<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css">'
+        f'<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="{style}">'
         f'</head><body class="{kind}">{body}</body></html>'
     )
 
@@ -228,6 +228,22 @@ def lesson_id(title: str) -> str:
     return "lesson-" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
+def lesson_told(title: str, about: str, links: str) -> str:
+    """What a page with a lesson's diagram says of the lesson."""
+    return (
+        f'<section class="lesson" aria-label="The lesson"><h1>{html.escape(title)}</h1><p>{html.escape(about)}</p>'
+        f'<nav aria-label="Lessons">{links}</nav></section>\n'
+    )
+
+
+def diagram(source: str, title: str = "The sequence diagram of the handshake") -> str:
+    """A run's diagram, in a page. It has a script of its own, and in the sandbox it can't act as that page."""
+    return (
+        f'<iframe src="{source}" title="{title}"\n'
+        ' sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>'
+    )
+
+
 def lesson_run(setup: dict[str, str]) -> str:
     """Which lesson a run was of, what to look for, and the next one, or "" if it was of none."""
     for number, (title, about, changes) in enumerate(PRESETS):
@@ -237,14 +253,12 @@ def lesson_run(setup: dict[str, str]) -> str:
         if number + 1 < len(PRESETS):
             following, _, its = PRESETS[number + 1]
             after = f'<a href="/{html.escape(query(DEFAULTS | its))}#setup">Next lesson: {html.escape(following)}</a>'
-        return (
-            f'<section class="lesson" aria-label="The lesson"><h1>{html.escape(title)}</h1><p>{html.escape(about)}</p>'
-            f'<nav aria-label="Lessons">{after}<a href="/{html.escape(query(setup))}#{lesson_id(title)}">All lessons</a></nav></section>\n'
-        )
+        every = f'<a href="/{html.escape(query(setup))}#{lesson_id(title)}">All lessons</a>'
+        return lesson_told(title, about, after + every)
     return ""
 
 
-def words_page() -> str:
+def words_page(home: str = "/", style: str = "/style.css") -> str:
     told = "".join(
         f'<dt id="{word_id(word)}">{html.escape(word)}</dt><dd>{html.escape(means)}</dd>'
         for word, means in WORDS.items()
@@ -252,7 +266,8 @@ def words_page() -> str:
     return page(
         "What the words mean",
         f"""<main class="words"><header><h1>What the words mean</h1><p>Those that the lessons use, in an order to read them in.</p></header>
-<a href="/">To the lessons</a><dl>{told}</dl></main>""",
+<a href="{home}">To the lessons</a><dl>{told}</dl></main>""",
+        style=style,
     )
 
 
@@ -334,8 +349,7 @@ def report_page(ident: str, setup: dict[str, str]) -> str:
 <a href="/{html.escape(query(setup, ident))}">Compare with another setup</a>
 {wireshark}<a href="/words" target="_blank" rel="noopener">What the words mean</a>
 <a href="/runs/{ident}/handshake.html" target="_blank" rel="noopener">The diagram on its own</a></nav>
-{lesson_run(setup)}<iframe src="/runs/{ident}/handshake.html" title="The sequence diagram of the handshake"
- sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>""",
+{lesson_run(setup)}{diagram(f"/runs/{ident}/handshake.html")}""",
         "report",
     )
 
@@ -356,8 +370,8 @@ def compare_page(first: str, second: str) -> str:
 
     setups = table("What was chosen differently", chosen) if chosen else "<p>Both runs have the same setup.</p>"
     diagrams = "".join(
-        f"""<section><h2>{side} <a href="/runs/{ident}">on its own</a></h2><iframe src="/runs/{ident}/handshake.html"
- title="The sequence diagram of the run on the {side.lower()}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe></section>"""
+        f'<section><h2>{side} <a href="/runs/{ident}">on its own</a></h2>'
+        f"{diagram(f'/runs/{ident}/handshake.html', f'The sequence diagram of the run on the {side.lower()}')}</section>"
         for side, ident in (("Left", first), ("Right", second))
     )
     return page(

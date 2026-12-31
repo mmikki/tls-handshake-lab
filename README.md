@@ -27,6 +27,12 @@ The client and the server are small C programs on
 [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), each in a Podman container of
 its own, without a network outside.
 
+## See it first
+
+[The lessons, recorded](https://mmikki.github.io/tls-handshake-lab/): each is a
+real handshake with its explained diagram, in your browser, with nothing to
+install. To change a setup and run it, you need the lab itself.
+
 ## Try it
 
 On Linux, with Podman and Python 3:
